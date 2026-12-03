@@ -37,6 +37,15 @@ Register it as a scanner (Administration → Scanners, or):
   curl -H "Authorization: Bearer $TOKEN" -X POST {{ .Values.baseURL }}/api/v1/scanners \
     -d '{"name":"trivy","type":"trivy","trivy":{"serverUrl":"http://{{ include "entrepot.fullname" . }}-trivy:4954"}}'
 {{- end }}
+{{- if .Values.scanning.clamav.enabled }}
+
+ClamAV (clamav-rest): http://{{ include "entrepot.fullname" . }}-clamav:9000
+It starts once clamd has loaded its signatures (a minute or two). Register it as a
+scanner (Administration → Scanners, or), then select it in repositories' scanning:
+  curl -H "Authorization: Bearer $TOKEN" -X POST {{ .Values.baseURL }}/api/v1/scanners \
+    -d '{"name":"clamav","type":"clamav","clamav":{"url":"http://{{ include "entrepot.fullname" . }}-clamav:9000"}}'
+Set the scanner's maxFileSizeMb to match maxFileSize ({{ .Values.scanning.clamav.maxFileSize }}).
+{{- end }}
 {{- if .Values.scanning.worker.enabled }}
 
 Scans run in the {{ include "entrepot.fullname" . }}-scan-worker Deployment ({{ .Values.scanning.worker.replicaCount }} replica(s)).

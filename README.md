@@ -35,7 +35,9 @@ behind single sign-on.
 * **Kubernetes-native**: one static binary, stateless pods, Postgres for
   metadata, a Helm chart, Prometheus metrics and health probes.
 * **Vulnerability scanning**: Trivy, Grype or any scanner via a signed
-  webhook. Scans run on upload, proxy fetch, on demand or on a schedule.
+  webhook, and malware scanning of every file and Docker layer with
+  MetaDefender Core or ClamAV. Scans run on upload, proxy fetch, on demand or
+  on a schedule.
   Repositories can warn or **quarantine**, with waivers, and results are
   posted back to GitLab as commit statuses and MR notes.
 * **Hygiene**: cleanup policies, routing rules, and groups that prefer hosted
@@ -107,7 +109,7 @@ are included. See [docs/storage.md](docs/storage.md) for the trade-offs.
 * [Authentication & authorization](docs/authentication.md) — Keycloak, GitLab CI id_tokens, RBAC, tokens
 * [Storage](docs/storage.md) — PVC / EBS / EFS / S3
 * [Client setup](docs/clients.md)
-* [Vulnerability scanning](docs/scanning.md)
+* [Vulnerability scanning](docs/scanning.md), with [MetaDefender Core](docs/metadefender.md) and [ClamAV](docs/clamav.md)
 * [Cleanup, routing & dependency confusion](docs/cleanup-and-routing.md)
 * [Releasing](docs/releasing.md) — automatic releases from commit messages
 * [Roadmap](docs/roadmap.md) — Terraform provider next

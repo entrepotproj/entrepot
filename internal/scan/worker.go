@@ -81,6 +81,8 @@ func (s *Service) jobTimeout(ls *loadedScanner) time.Duration {
 		sec = ls.Cfg.Grype.TimeoutSeconds
 	case ls.Type == TypeMetaDefender:
 		return ls.Cfg.MetaDefender.Timeout()
+	case ls.Type == TypeClamAV:
+		return ls.Cfg.ClamAV.Timeout()
 	}
 	if sec > 0 {
 		return time.Duration(sec) * time.Second
@@ -219,11 +221,11 @@ func (s *Service) runDriver(ctx context.Context, ls *loadedScanner, rp *repo.Rep
 	job *store.ScanJob) (*drivers.Outcome, summary, error) {
 	sm := summary{Target: tg.description}
 	if tg.kind == drivers.KindFiles {
-		md, err := s.metaDefender(ls)
+		fd, err := s.fileDriver(ls)
 		if err != nil {
 			return nil, sm, err
 		}
-		o, err := md.Scan(ctx, drivers.Target{Kind: drivers.KindFiles, Files: tg.files, Description: tg.description})
+		o, err := fd.Scan(ctx, drivers.Target{Kind: drivers.KindFiles, Files: tg.files, Description: tg.description})
 		if err != nil {
 			return nil, sm, err
 		}

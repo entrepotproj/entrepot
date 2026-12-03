@@ -1781,7 +1781,7 @@ components:
         passphrase: { type: string, writeOnly: true }
     ScannerType:
       type: string
-      enum: [trivy, grype, webhook, metadefender]
+      enum: [trivy, grype, webhook, metadefender, clamav]
     TrivySettings:
       type: object
       properties:
@@ -1831,6 +1831,25 @@ components:
         maxResultAgeHours: { type: integer, minimum: 0, description: Age after which earlier analyses are not reused (default 24) }
         webUrl: { type: string, description: "Link to results in the MetaDefender console; {dataId} is replaced" }
         caCertificate: { type: string, description: PEM certificates trusted for url (internal CAs) }
+    ClamAVSettings:
+      type: object
+      required: [url]
+      description: >-
+        ClamAV through the clamav-rest service (github.com/ajilach/clamav-rest). Every file of a
+        component (except sidecars such as PyPI .metadata), or every layer of a Docker image, is sent
+        on its own to /v2/scan. Verdicts are reused for the same content until the signatures change.
+      properties:
+        url: { type: string, description: "clamav-rest base URL, e.g. http://clamav:9000" }
+        timeoutSeconds: { type: integer, description: Time allowed to scan all files of a component (default 600) }
+        concurrency: { type: integer, minimum: 0, maximum: 16, description: Files scanned at once (default 2) }
+        maxFileSizeMb:
+          type: integer
+          minimum: 0
+          maximum: 4096
+          description: >-
+            Files larger than this are not sent and the scan fails (0 = no limit). Set it to the service's
+            MAX_FILE_SIZE so oversized layers fail fast.
+        caCertificate: { type: string, description: PEM certificates trusted for url (internal CAs) }
     ScannerInput:
       type: object
       required: [name, type]
@@ -1843,6 +1862,7 @@ components:
         grype: { $ref: "#/components/schemas/GrypeSettings" }
         webhook: { $ref: "#/components/schemas/WebhookScannerSettings" }
         metadefender: { $ref: "#/components/schemas/MetaDefenderSettings" }
+        clamav: { $ref: "#/components/schemas/ClamAVSettings" }
     Scanner:
       type: object
       required: [name, type, enabled, rescanIntervalHours, createdAt, updatedAt]
@@ -1855,6 +1875,7 @@ components:
         grype: { $ref: "#/components/schemas/GrypeSettings" }
         webhook: { $ref: "#/components/schemas/WebhookScannerSettings" }
         metadefender: { $ref: "#/components/schemas/MetaDefenderSettings" }
+        clamav: { $ref: "#/components/schemas/ClamAVSettings" }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
     ScannerTestResult:

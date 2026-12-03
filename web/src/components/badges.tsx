@@ -169,6 +169,7 @@ const scannerTypes: Record<string, { color: string; icon: IconT; label: string }
   grype: { color: 'violet', icon: IconTerminal2, label: 'Grype' },
   webhook: { color: 'orange', icon: IconWebhook, label: 'Webhook' },
   metadefender: { color: 'grape', icon: IconBug, label: 'MetaDefender' },
+  clamav: { color: 'teal', icon: IconBug, label: 'ClamAV' },
 };
 
 export function ScannerTypeBadge({ type, ...rest }: { type: string } & BadgeProps) {
