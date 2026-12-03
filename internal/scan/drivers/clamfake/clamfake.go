@@ -7,7 +7,8 @@
 // The verdict for a file is chosen by markers in its content (gzip content
 // is unpacked first, as clamd does), so tests never need real malware:
 //
-//	X-CLAMFAKE-MALWARE    FOUND Win.Test.EICAR_HDB-1 (also the EICAR test file)
+//	X-CLAMFAKE-MALWARE    FOUND Win.Test.EICAR_HDB-1
+//	the EICAR test file   FOUND Eicar-Test-Signature (as clamd 1.4 names it)
 //	X-CLAMFAKE-PUA        FOUND PUA.Win.Packer.Generic
 //	X-CLAMFAKE-HEURISTIC  FOUND Heuristics.Phishing.Email.SpoofedDomain
 //	X-CLAMFAKE-LIMITS     FOUND Heuristics.Limits.Exceeded.MaxFileSize
@@ -193,8 +194,10 @@ func classify(b []byte) (status, description string, code int) {
 	switch {
 	case has("X-CLAMFAKE-ERROR"):
 		return "ERROR", "Can't allocate memory ERROR", 400
-	case has("X-CLAMFAKE-MALWARE"), has(strings.Join([]string{"EICAR-STANDARD", "ANTIVIRUS-TEST-FILE"}, "-")):
+	case has("X-CLAMFAKE-MALWARE"):
 		return "FOUND", "Win.Test.EICAR_HDB-1", 406
+	case has(strings.Join([]string{"EICAR-STANDARD", "ANTIVIRUS-TEST-FILE"}, "-")):
+		return "FOUND", "Eicar-Test-Signature", 406
 	case has("X-CLAMFAKE-PUA"):
 		return "FOUND", "PUA.Win.Packer.Generic", 406
 	case has("X-CLAMFAKE-HEURISTIC"):

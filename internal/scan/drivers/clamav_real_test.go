@@ -49,7 +49,7 @@ func TestClamAVReal(t *testing.T) {
 	}
 	t.Logf("files: %+v findings: %+v", o.Files, o.Findings)
 	if o.Files[0].Result != "OK" || len(o.Findings) != 1 || o.Findings[0].Package != "layer infected" ||
-		!strings.HasPrefix(o.Findings[0].VulnID, drivers.ThreatMalware) || !strings.Contains(o.Findings[0].VulnID, "EICAR") {
+		!strings.HasPrefix(o.Findings[0].VulnID, drivers.ThreatMalware) || !strings.Contains(strings.ToLower(o.Findings[0].VulnID), "eicar") {
 		t.Fatalf("unexpected verdicts")
 	}
 	if !strings.HasPrefix(o.ScannerVersion, "ClamAV ") || o.DBVersion == "" {
