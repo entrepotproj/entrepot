@@ -136,12 +136,44 @@ func TestMetaDefenderBusy(t *testing.T) {
 	}
 }
 
+// deadlineWhen is a context whose deadline passes once cond holds, so a
+// timeout can be placed after an event, whatever the machine's speed.
+type deadlineWhen struct {
+	context.Context
+	done chan struct{}
+}
+
+func newDeadlineWhen(t *testing.T, cond func() bool) *deadlineWhen {
+	c := &deadlineWhen{Context: context.Background(), done: make(chan struct{})}
+	go func() {
+		defer close(c.done)
+		for start := time.Now(); !cond() && time.Since(start) < 10*time.Second; {
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	t.Cleanup(func() { <-c.done })
+	return c
+}
+
+func (c *deadlineWhen) Done() <-chan struct{} { return c.done }
+
+func (c *deadlineWhen) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
 func TestMetaDefenderTimeoutCancels(t *testing.T) {
 	srv := mdfake.New()
 	defer srv.Close()
 	srv.Never = true
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
-	defer cancel()
+	// The deadline passes after the second poll, so the driver has recorded
+	// the analysis' progress (a fixed timeout raced the first poll on busy
+	// machines).
+	ctx := newDeadlineWhen(t, func() bool { _, _, polls := srv.Counts(); return polls >= 2 })
 	_, err := newMD(srv).Scan(ctx, Target{Kind: KindFiles, Files: []File{mdFile("slow", "slow")}})
 	if err == nil || !strings.Contains(err.Error(), "did not finish analysing slow (40% done)") {
 		t.Fatalf("timeout: %v", err)
