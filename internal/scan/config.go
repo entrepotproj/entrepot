@@ -16,6 +16,8 @@ const (
 	TypeWebhook = "webhook"
 	// TypeMetaDefender scans file content with OPSWAT MetaDefender Core.
 	TypeMetaDefender = "metadefender"
+	// TypeClamAV scans file content with ClamAV through clamav-rest.
+	TypeClamAV = "clamav"
 )
 
 // ScannerConfig is the typed form of scanners.config. Secret fields
@@ -27,6 +29,7 @@ type ScannerConfig struct {
 	Grype               *GrypeSettings        `json:"grype,omitempty"`
 	Webhook             *WebhookSettings      `json:"webhook,omitempty"`
 	MetaDefender        *MetaDefenderSettings `json:"metadefender,omitempty"`
+	ClamAV              *ClamAVSettings       `json:"clamav,omitempty"`
 }
 
 type TrivySettings struct {
@@ -122,6 +125,57 @@ func (m *MetaDefenderSettings) ResultAge() time.Duration {
 		return DefaultMetaDefenderResultAge * time.Hour
 	}
 	return time.Duration(m.MaxResultAgeHours) * time.Hour
+}
+
+// ClamAVSettings configures a ClamAV scanner: the clamav-rest service
+// (github.com/ajilach/clamav-rest) in front of clamd.
+type ClamAVSettings struct {
+	// URL of the service, e.g. http://clamav:9000.
+	URL string `json:"url"`
+	// TimeoutSeconds bounds the scan of one component (all its files).
+	TimeoutSeconds int `json:"timeoutSeconds,omitempty"`
+	// Concurrency is the number of files of a component scanned at once.
+	Concurrency int `json:"concurrency,omitempty"`
+	// MaxFileSizeMB refuses larger files without sending them (0: no
+	// limit), matching the service's MAX_FILE_SIZE.
+	MaxFileSizeMB int `json:"maxFileSizeMb,omitempty"`
+	// CACertificate is a PEM bundle trusted for the URL (internal CAs).
+	CACertificate string `json:"caCertificate,omitempty"`
+}
+
+// ClamAV defaults and limits.
+const (
+	DefaultClamAVTimeout     = 600 * time.Second
+	DefaultClamAVConcurrency = 2
+	MaxClamAVConcurrency     = 16
+	MaxClamAVFileSizeMB      = 4096
+)
+
+// Timeout is the time allowed for one component.
+func (c *ClamAVSettings) Timeout() time.Duration {
+	if c == nil || c.TimeoutSeconds <= 0 {
+		return DefaultClamAVTimeout
+	}
+	return time.Duration(c.TimeoutSeconds) * time.Second
+}
+
+// Parallel is the number of files scanned at once.
+func (c *ClamAVSettings) Parallel() int {
+	switch {
+	case c == nil || c.Concurrency <= 0:
+		return DefaultClamAVConcurrency
+	case c.Concurrency > MaxClamAVConcurrency:
+		return MaxClamAVConcurrency
+	}
+	return c.Concurrency
+}
+
+// MaxFileSize is the largest file sent, in bytes (0: no limit).
+func (c *ClamAVSettings) MaxFileSize() int64 {
+	if c == nil || c.MaxFileSizeMB <= 0 {
+		return 0
+	}
+	return int64(c.MaxFileSizeMB) << 20
 }
 
 // DefaultWebhookTimeout is the time a webhook scanner has to call back.

@@ -160,3 +160,101 @@ spec:
           requests:
             storage: {{ $t.persistence.size }}
 {{- end }}
+{{- if .Values.scanning.clamav.enabled }}
+{{- $c := .Values.scanning.clamav }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-clamav
+  labels:
+    {{- include "entrepot.labels" . | nindent 4 }}
+    app.kubernetes.io/component: clamav
+spec:
+  ports:
+    - port: 9000
+      targetPort: http
+      name: http
+  selector:
+    {{- include "entrepot.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: clamav
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}-clamav
+  labels:
+    {{- include "entrepot.labels" . | nindent 4 }}
+    app.kubernetes.io/component: clamav
+spec:
+  serviceName: {{ $fullname }}-clamav
+  replicas: {{ $c.replicaCount }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- include "entrepot.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: clamav
+  template:
+    metadata:
+      labels:
+        {{- include "entrepot.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: clamav
+    spec:
+      securityContext:
+        {{- toYaml $c.podSecurityContext | nindent 8 }}
+      containers:
+        - name: clamav
+          image: {{ $c.image }}
+          env:
+            - {name: MAX_FILE_SIZE, value: {{ $c.maxFileSize | quote }}}
+            - {name: MAX_SCAN_SIZE, value: {{ $c.maxScanSize | quote }}}
+            - {name: MAX_FILES, value: {{ $c.maxFiles | quote }}}
+            - {name: MAX_RECURSION, value: {{ $c.maxRecursion | quote }}}
+            - {name: SIGNATURE_CHECKS, value: {{ $c.signatureChecks | quote }}}
+            {{- range $k, $v := $c.env }}
+            - {name: {{ $k }}, value: {{ $v | quote }}}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 9000
+          # clamd loads its signatures before the HTTP server starts.
+          startupProbe:
+            httpGet: {path: /version, port: http}
+            periodSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /version, port: http}
+            periodSeconds: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /, port: http}
+            periodSeconds: 60
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            {{- toYaml $c.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /clamav/tmp
+            {{- if $c.persistence.enabled }}
+            - name: data
+              mountPath: /clamav/data
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ $c.tmpSize }}
+  {{- if $c.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $c.persistence.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $c.persistence.size }}
+  {{- end }}
+{{- end }}

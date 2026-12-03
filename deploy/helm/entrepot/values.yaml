@@ -116,6 +116,42 @@ scanning:
     persistence:
       size: 5Gi
       storageClass: ""
+  # ClamAV through clamav-rest (github.com/ajilach/clamav-rest): clamd and
+  # freshclam signature updates in one container. Point a clamav scanner's
+  # url at http://<release>-entrepot-clamav:9000 (see NOTES). Each file and
+  # each Docker layer is scanned on its own and must fit maxFileSize
+  # (ClamAV's limit is 2000M); set the scanner's maxFileSizeMb to match so
+  # larger layers fail without being sent.
+  clamav:
+    enabled: false
+    image: ajilaag/clamav-rest:0.6.8
+    replicaCount: 1
+    # clamd limits (clamav-rest's MAX_* variables). maxScanSize bounds the
+    # data scanned inside one archive or layer, maxFiles the files in it.
+    maxFileSize: 2000M
+    maxScanSize: 4000M
+    maxFiles: 50000
+    maxRecursion: 16
+    # Signature update checks per day (1-50).
+    signatureChecks: 12
+    # Extra environment, e.g. PROXY_SERVER and PROXY_PORT for freshclam.
+    env: {}
+    resources:
+      requests: {cpu: 500m, memory: 2Gi}
+      limits: {memory: 4Gi}
+    # Scratch space for unpacking archives and layers.
+    tmpSize: 10Gi
+    # Keeps signatures across restarts (an empty volume is seeded from the
+    # image, so air-gapped clusters start with the image's signatures).
+    persistence:
+      enabled: true
+      size: 2Gi
+      storageClass: ""
+    # The image runs as user clamav (uid 100, gid 101).
+    podSecurityContext:
+      runAsNonRoot: true
+      fsGroup: 101
+      fsGroupChangePolicy: OnRootMismatch
 
 cleanup:
   # How often cleanup policies run (0 disables the schedule).

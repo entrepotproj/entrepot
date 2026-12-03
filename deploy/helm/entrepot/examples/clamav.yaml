@@ -1,0 +1,17 @@
+# ClamAV scanning with the chart's bundled clamav-rest service. After
+# install, register the scanner (see NOTES) and select it in a repository's
+# scanning settings, e.g. quarantine with blockUntilScanned and holdSeconds.
+baseURL: https://entrepot.example.com
+database:
+  existingSecret: entrepot-db          # key: database-url
+
+scanning:
+  clamav:
+    enabled: true
+    # Layers up to 2000M are scanned; larger ones fail the scan.
+    maxFileSize: 2000M
+    resources:
+      requests: {cpu: "1", memory: 2Gi}
+      limits: {memory: 4Gi}
+    persistence:
+      size: 2Gi

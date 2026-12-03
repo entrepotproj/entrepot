@@ -7,7 +7,7 @@ with the results: just record them (**warn**) or block downloads
 commit status and an MR note.
 
 ```
- upload / proxy fetch ──► scan_jobs (Postgres queue) ──► worker ──► trivy | grype | webhook | metadefender
+ upload / proxy fetch ──► scan_jobs (Postgres queue) ──► worker ──► trivy | grype | webhook | metadefender | clamav
                                                              │
                      download ◄── quarantine gate ◄── verdict ◄── findings − waivers
                                                              └──► GitLab commit status + MR note
@@ -24,6 +24,7 @@ API. A scanner is one of four types:
 | `grype` | runs the `grype` CLI | a second opinion, or when you already use Anchore |
 | `webhook` | POSTs a signed job to your service, which calls back with results | in-house or commercial scanners (Snyk, Xray, Dependency-Track, …) |
 | `metadefender` | uploads each file of a component to OPSWAT MetaDefender Core for multi-engine malware analysis | malware, archive and file-policy checks; see [MetaDefender Core](metadefender.md) |
+| `clamav` | sends each file of a component, and each Docker layer on its own, to ClamAV through clamav-rest | malware and potentially unwanted files; see [ClamAV](clamav.md) |
 
 ```bash
 curl -H "Authorization: Bearer $ADMIN" -X POST $E/api/v1/scanners -d '{
@@ -72,11 +73,11 @@ background when it is switched on (and at startup), or at the latest when
 they are downloaded; like other components stored before scanning, they are
 scanned on demand, by a rescan, or at download with `blockUntilScanned`.
 
-Scanners that read content (`metadefender`) are sent the component's files
+Scanners that read content (`metadefender`, `clamav`) are sent the component's files
 instead: every format's package files, Helm charts included, except files
 derived from the package (PyPI `.metadata`, Helm `.prov`). Docker images are
 sent layer by layer, for the same platforms as image scans; see
-[MetaDefender Core](metadefender.md#docker-images).
+[MetaDefender Core](metadefender.md#docker-images) and [ClamAV](clamav.md#docker-images).
 
 ## Repository policy
 
@@ -154,7 +155,7 @@ sent layer by layer, for the same platforms as image scans; see
   is more than a minute old (with `holdSeconds`, the download waits for that
   retry). Use it with `blockUntilScanned`.
 * **Strict verdicts.** Repositories with `blockOnError`, or with a
-  `metadefender` scanner selected, decide a component's state only once every
+  `metadefender` or `clamav` scanner selected, decide a component's state only once every
   configured scanner has scanned its current content (so a fast Trivy result
   never releases a file MetaDefender hasn't analysed yet).
   * Until then the component is `pending`. Other repositories keep the

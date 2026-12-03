@@ -29,7 +29,7 @@ func (s *Service) fileHTTP(caPEM string) (*http.Client, error) {
 			pool = x509.NewCertPool()
 		}
 		if !pool.AppendCertsFromPEM([]byte(caPEM)) {
-			return nil, errors.New("metadefender.caCertificate contains no PEM certificates")
+			return nil, errors.New("caCertificate contains no PEM certificates")
 		}
 		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 	}

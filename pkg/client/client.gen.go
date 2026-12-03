@@ -410,6 +410,7 @@ func (e ScanState) Valid() bool {
 
 // Defines values for ScannerType.
 const (
+	Clamav       ScannerType = "clamav"
 	Grype        ScannerType = "grype"
 	Metadefender ScannerType = "metadefender"
 	Trivy        ScannerType = "trivy"
@@ -419,6 +420,8 @@ const (
 // Valid indicates whether the value is a known member of the ScannerType enum.
 func (e ScannerType) Valid() bool {
 	switch e {
+	case Clamav:
+		return true
 	case Grype:
 		return true
 	case Metadefender:
@@ -852,6 +855,24 @@ type BrowseEntry struct {
 	Name    string  `json:"name"`
 	Path    string  `json:"path"`
 	Size    int64   `json:"size"`
+}
+
+// ClamAVSettings ClamAV through the clamav-rest service (github.com/ajilach/clamav-rest). Every file of a component (except sidecars such as PyPI .metadata), or every layer of a Docker image, is sent on its own to /v2/scan. Verdicts are reused for the same content until the signatures change.
+type ClamAVSettings struct {
+	// CaCertificate PEM certificates trusted for url (internal CAs)
+	CaCertificate *string `json:"caCertificate,omitempty"`
+
+	// Concurrency Files scanned at once (default 2)
+	Concurrency *int `json:"concurrency,omitempty"`
+
+	// MaxFileSizeMb Files larger than this are not sent and the scan fails (0 = no limit). Set it to the service's MAX_FILE_SIZE so oversized layers fail fast.
+	MaxFileSizeMb *int `json:"maxFileSizeMb,omitempty"`
+
+	// TimeoutSeconds Time allowed to scan all files of a component (default 600)
+	TimeoutSeconds *int `json:"timeoutSeconds,omitempty"`
+
+	// Url clamav-rest base URL, e.g. http://clamav:9000
+	Url string `json:"url"`
 }
 
 // CleanupCriteria All set criteria must match for a component to be removed.
@@ -1434,9 +1455,11 @@ type ScannedFile struct {
 
 // Scanner defines model for Scanner.
 type Scanner struct {
-	CreatedAt time.Time      `json:"createdAt"`
-	Enabled   bool           `json:"enabled"`
-	Grype     *GrypeSettings `json:"grype,omitempty"`
+	// Clamav ClamAV through the clamav-rest service (github.com/ajilach/clamav-rest). Every file of a component (except sidecars such as PyPI .metadata), or every layer of a Docker image, is sent on its own to /v2/scan. Verdicts are reused for the same content until the signatures change.
+	Clamav    *ClamAVSettings `json:"clamav,omitempty"`
+	CreatedAt time.Time       `json:"createdAt"`
+	Enabled   bool            `json:"enabled"`
+	Grype     *GrypeSettings  `json:"grype,omitempty"`
 
 	// Metadefender OPSWAT MetaDefender Core. Every file of a component (except sidecars such as PyPI .metadata), or every layer of a Docker image, is uploaded for analysis, or matched by hash with an earlier analysis by the same rule.
 	Metadefender        *MetaDefenderSettings   `json:"metadefender,omitempty"`
@@ -1450,8 +1473,10 @@ type Scanner struct {
 
 // ScannerInput defines model for ScannerInput.
 type ScannerInput struct {
-	Enabled *bool          `json:"enabled,omitempty"`
-	Grype   *GrypeSettings `json:"grype,omitempty"`
+	// Clamav ClamAV through the clamav-rest service (github.com/ajilach/clamav-rest). Every file of a component (except sidecars such as PyPI .metadata), or every layer of a Docker image, is sent on its own to /v2/scan. Verdicts are reused for the same content until the signatures change.
+	Clamav  *ClamAVSettings `json:"clamav,omitempty"`
+	Enabled *bool           `json:"enabled,omitempty"`
+	Grype   *GrypeSettings  `json:"grype,omitempty"`
 
 	// Metadefender OPSWAT MetaDefender Core. Every file of a component (except sidecars such as PyPI .metadata), or every layer of a Docker image, is uploaded for analysis, or matched by hash with an earlier analysis by the same rule.
 	Metadefender *MetaDefenderSettings `json:"metadefender,omitempty"`

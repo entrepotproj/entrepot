@@ -439,6 +439,21 @@ func (s *Service) TestScanner(ctx context.Context, sc *store.Scanner) TestResult
 			msg += fmt.Sprintf("; no rule set, the server default applies (%d rules available)", len(h.Rules))
 		}
 		return TestResult{OK: true, Message: msg, Version: h.Version}
+	case TypeClamAV:
+		cv, err := s.clamAV(ls)
+		if err != nil {
+			return TestResult{Message: err.Error()}
+		}
+		h, err := cv.Check(ctx)
+		if err != nil {
+			v := ""
+			if h != nil {
+				v = h.Version
+			}
+			return TestResult{Message: err.Error(), Version: v}
+		}
+		msg := h.Version + " is ready: signatures " + h.Signatures + "; a harmless file is clean and the EICAR test file is detected"
+		return TestResult{OK: true, Message: msg, Version: h.Version}
 	default:
 		dir, err := s.workDir("test0000")
 		if err != nil {

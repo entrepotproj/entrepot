@@ -1,0 +1,85 @@
+package drivers_test
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/rand"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/entrepotproj/entrepot/internal/scan/drivers"
+)
+
+// TestClamAVReal runs the driver against a real clamav-rest service and
+// clamd (CI starts ajilaag/clamav-rest with MAX_FILE_SIZE=1M):
+//
+//	CLAMAV_REST_URL=http://localhost:9000 CLAMAV_REST_MAX_FILE_SIZE=1048576 \
+//	  go test -run ClamAVReal -v ./internal/scan/drivers/
+func TestClamAVReal(t *testing.T) {
+	url := os.Getenv("CLAMAV_REST_URL")
+	if url == "" {
+		t.Skip("set CLAMAV_REST_URL to a clamav-rest service")
+	}
+	drivers.ResetClamAVCache()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	c := &drivers.ClamAV{URL: url}
+
+	h, err := c.Check(ctx)
+	if err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	t.Logf("%s, signatures %s", h.Version, h.Signatures)
+
+	// Image layers as stored: gzip-compressed tars. clamd unpacks them.
+	eicar := strings.Join([]string{`X5O!P%@AP[4\PZX54(P^)7CC)7}$`, "EICAR-STANDARD-", "ANTIVIRUS-TEST-FILE!", "$H+H*"}, "")
+	clean := realLayer(t, map[string]string{"etc/os-release": "NAME=Test\n", "usr/bin/tool": "#!/bin/sh\necho hi\n"})
+	infected := realLayer(t, map[string]string{"usr/share/doc/readme": "docs\n", "opt/app/eicar.com": eicar})
+	o, err := c.Scan(ctx, drivers.Target{Kind: drivers.KindFiles, Files: []drivers.File{
+		clamFile("sha256:clean.tar.gz", "layer clean", clean),
+		clamFile("sha256:infected.tar.gz", "layer infected", infected),
+	}})
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	t.Logf("files: %+v findings: %+v", o.Files, o.Findings)
+	if o.Files[0].Result != "OK" || len(o.Findings) != 1 || o.Findings[0].Package != "layer infected" ||
+		!strings.HasPrefix(o.Findings[0].VulnID, drivers.ThreatMalware) || !strings.Contains(strings.ToLower(o.Findings[0].VulnID), "eicar") {
+		t.Fatalf("unexpected verdicts")
+	}
+	if !strings.HasPrefix(o.ScannerVersion, "ClamAV ") || o.DBVersion == "" {
+		t.Fatalf("versions: %q %q", o.ScannerVersion, o.DBVersion)
+	}
+
+	// Larger than the service's MAX_FILE_SIZE: refused, as an error.
+	if max, _ := strconv.Atoi(os.Getenv("CLAMAV_REST_MAX_FILE_SIZE")); max > 0 {
+		big := make([]byte, 4*max)
+		_, _ = rand.Read(big)
+		_, err := c.Scan(ctx, drivers.Target{Kind: drivers.KindFiles, Files: []drivers.File{clamFile("big.bin", "", big)}})
+		if err == nil || !strings.Contains(err.Error(), "MAX_FILE_SIZE") {
+			t.Fatalf("oversized file: %v", err)
+		}
+		t.Logf("oversized file: %v", err)
+	}
+}
+
+func realLayer(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(zw)
+	for name, content := range files {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(content))}); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = tw.Write([]byte(content))
+	}
+	_ = tw.Close()
+	_ = zw.Close()
+	return buf.Bytes()
+}

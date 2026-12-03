@@ -1381,7 +1381,7 @@ export interface components {
             passphrase?: string;
         };
         /** @enum {string} */
-        ScannerType: "trivy" | "grype" | "webhook" | "metadefender";
+        ScannerType: "trivy" | "grype" | "webhook" | "metadefender" | "clamav";
         TrivySettings: {
             /** @description Path to the trivy CLI (default "trivy") */
             binary?: string;
@@ -1441,6 +1441,19 @@ export interface components {
             /** @description PEM certificates trusted for url (internal CAs) */
             caCertificate?: string;
         };
+        /** @description ClamAV through the clamav-rest service (github.com/ajilach/clamav-rest). Every file of a component (except sidecars such as PyPI .metadata), or every layer of a Docker image, is sent on its own to /v2/scan. Verdicts are reused for the same content until the signatures change. */
+        ClamAVSettings: {
+            /** @description clamav-rest base URL, e.g. http://clamav:9000 */
+            url: string;
+            /** @description Time allowed to scan all files of a component (default 600) */
+            timeoutSeconds?: number;
+            /** @description Files scanned at once (default 2) */
+            concurrency?: number;
+            /** @description Files larger than this are not sent and the scan fails (0 = no limit). Set it to the service's MAX_FILE_SIZE so oversized layers fail fast. */
+            maxFileSizeMb?: number;
+            /** @description PEM certificates trusted for url (internal CAs) */
+            caCertificate?: string;
+        };
         ScannerInput: {
             name: string;
             type: components["schemas"]["ScannerType"];
@@ -1452,6 +1465,7 @@ export interface components {
             grype?: components["schemas"]["GrypeSettings"];
             webhook?: components["schemas"]["WebhookScannerSettings"];
             metadefender?: components["schemas"]["MetaDefenderSettings"];
+            clamav?: components["schemas"]["ClamAVSettings"];
         };
         Scanner: {
             name: string;
@@ -1462,6 +1476,7 @@ export interface components {
             grype?: components["schemas"]["GrypeSettings"];
             webhook?: components["schemas"]["WebhookScannerSettings"];
             metadefender?: components["schemas"]["MetaDefenderSettings"];
+            clamav?: components["schemas"]["ClamAVSettings"];
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */

@@ -60,12 +60,41 @@ const TYPE_HELP: Record<ScannerType, string> = {
   webhook: 'Sends scan requests to your own HTTP service, which reports findings back asynchronously.',
   metadefender:
     'Sends the files of each package to OPSWAT MetaDefender Core for multi-engine malware analysis. Docker images are sent layer by layer. Files it already analysed with the same rule are matched by hash and not uploaded again.',
+  clamav:
+    'Sends the files of each package to ClamAV through a clamav-rest service. Docker images are sent layer by layer, each scanned on its own. A file already scanned with the current signatures is not sent again.',
 };
+
+function ClamAVHelp() {
+  return (
+    <Alert variant="light" color="blue" icon={<IconInfoCircle size={18} />} title="How ClamAV scanning works" p="sm" styles={{ body: { minWidth: 0 } }}>
+      <List size="xs" spacing={4} styles={{ item: { whiteSpace: 'normal' }, itemWrapper: { display: 'inline' } }}>
+        <List.Item>
+          Every file of a component (except derived files such as PyPI <Code>.metadata</Code>), and every layer of a Docker
+          image, is posted on its own to the service's <Code>/v2/scan</Code> and streamed to clamd, which unpacks archives
+          and compressed layers.
+        </List.Item>
+        <List.Item>
+          Detections become findings named after the signature: <Code>MALWARE:</Code>, <Code>PUA:</Code> (high),{' '}
+          <Code>SUSPICIOUS:</Code> for heuristics, and <Code>BLOCKED:</Code> when a file exceeded clamd's limits (with
+          AlertExceedsMax). Waivers for all vulnerabilities (<Code>*</Code>) never cover them.
+        </List.Item>
+        <List.Item>
+          A file larger than the service's <Code>MAX_FILE_SIZE</Code> fails the scan. Raise it (at most 2000M) for large
+          image layers, and set <b>Max file size</b> to match so oversized files fail without being sent.
+        </List.Item>
+        <List.Item>
+          Turn on <b>Block when a scan fails</b> to keep files blocked while ClamAV is unavailable, and <b>Hold downloads</b>{' '}
+          so clients wait for the verdict.
+        </List.Item>
+      </List>
+    </Alert>
+  );
+}
 
 function MetaDefenderHelp() {
   return (
-    <Alert variant="light" color="blue" icon={<IconInfoCircle size={18} />} title="How MetaDefender scanning works" p="sm">
-      <List size="xs" spacing={4}>
+    <Alert variant="light" color="blue" icon={<IconInfoCircle size={18} />} title="How MetaDefender scanning works" p="sm" styles={{ body: { minWidth: 0 } }}>
+      <List size="xs" spacing={4} styles={{ item: { whiteSpace: 'normal' }, itemWrapper: { display: 'inline' } }}>
         <List.Item>
           Every file of a component (except derived files such as PyPI <Code>.metadata</Code> and Helm <Code>.prov</Code>) is
           uploaded to <Code>POST /file</Code> and polled until the analysis finishes.
@@ -144,6 +173,7 @@ type Form = {
   maxResultAgeHours: number | '';
   webUrl: string;
   caCertificate: string;
+  maxFileSizeMb: number | '';
   testUrl: string;
   testMethod: 'GET' | 'POST';
   testStatus: number | '';
@@ -162,18 +192,24 @@ function initial(s: Scanner | null): Form {
     serverUrl: s?.trivy?.serverUrl ?? '',
     serverToken: '',
     timeoutSeconds:
-      (t === 'webhook' ? s?.webhook?.timeoutSeconds : t === 'metadefender' ? s?.metadefender?.timeoutSeconds : cfg?.timeoutSeconds) ??
-      '',
+      (t === 'webhook'
+        ? s?.webhook?.timeoutSeconds
+        : t === 'metadefender'
+          ? s?.metadefender?.timeoutSeconds
+          : t === 'clamav'
+            ? s?.clamav?.timeoutSeconds
+            : cfg?.timeoutSeconds) ?? '',
     extraArgs: cfg?.extraArgs ?? [],
-    url: (t === 'metadefender' ? s?.metadefender?.url : s?.webhook?.url) ?? '',
+    url: (t === 'metadefender' ? s?.metadefender?.url : t === 'clamav' ? s?.clamav?.url : s?.webhook?.url) ?? '',
     secret: '',
     apiKey: '',
     rule: s?.metadefender?.rule ?? '',
-    concurrency: s?.metadefender?.concurrency ?? '',
+    concurrency: s?.metadefender?.concurrency ?? s?.clamav?.concurrency ?? '',
     hashLookup: s?.metadefender?.hashLookup ?? true,
     maxResultAgeHours: s?.metadefender?.maxResultAgeHours ?? '',
     webUrl: s?.metadefender?.webUrl ?? '',
-    caCertificate: s?.metadefender?.caCertificate ?? '',
+    caCertificate: s?.metadefender?.caCertificate ?? s?.clamav?.caCertificate ?? '',
+    maxFileSizeMb: s?.clamav?.maxFileSizeMb ?? '',
     testUrl: s?.webhook?.test?.url ?? '',
     testMethod: s?.webhook?.test?.method ?? 'GET',
     testStatus: s?.webhook?.test?.expectedStatus ?? '',
@@ -211,6 +247,14 @@ function toInput(f: Form): ScannerInput {
       webUrl: f.webUrl.trim() || undefined,
       caCertificate: f.caCertificate.trim() || undefined,
     };
+  } else if (f.type === 'clamav') {
+    input.clamav = {
+      url: f.url.trim(),
+      timeoutSeconds: timeout,
+      concurrency: f.concurrency === '' ? undefined : f.concurrency,
+      maxFileSizeMb: f.maxFileSizeMb === '' ? undefined : f.maxFileSizeMb,
+      caCertificate: f.caCertificate.trim() || undefined,
+    };
   } else {
     const test = {
       url: f.testUrl.trim() || undefined,
@@ -243,10 +287,10 @@ function ScannerModal({ scanner, onClose }: { scanner: Scanner | null; onClose: 
     },
   });
 
+  const fileScanner = f.type === 'metadefender' || f.type === 'clamav';
   const errors = {
     name: !NAME_RE.test(f.name) ? "Lowercase letters, digits, '.', '_' and '-'" : null,
-    url:
-      (f.type === 'webhook' || f.type === 'metadefender') && !/^https?:\/\/.+/.test(f.url.trim()) ? 'An http(s) URL is required' : null,
+    url: (f.type === 'webhook' || fileScanner) && !/^https?:\/\/.+/.test(f.url.trim()) ? 'An http(s) URL is required' : null,
     webUrl: f.type === 'metadefender' && f.webUrl.trim() && !/^https?:\/\/.+/.test(f.webUrl.trim()) ? 'Must be an http(s) URL' : null,
     serverUrl: f.type === 'trivy' && f.serverUrl.trim() && !/^https?:\/\/.+/.test(f.serverUrl.trim()) ? 'Must be an http(s) URL' : null,
   };
@@ -270,39 +314,38 @@ function ScannerModal({ scanner, onClose }: { scanner: Scanner | null; onClose: 
         }}
       >
         <Stack>
-          <SimpleGrid cols={{ base: 1, sm: 2 }}>
-            <TextInput
-              label="Name"
-              description="Referenced by repositories' scan settings"
-              placeholder="trivy"
-              value={f.name}
-              onChange={(e) => set('name', e.currentTarget.value.toLowerCase())}
+          <div>
+            <Text size="sm" fw={500} mb={4}>
+              Type
+            </Text>
+            <SegmentedControl
+              fullWidth
+              value={f.type}
+              onChange={(v) => set('type', v as ScannerType)}
               disabled={editing}
-              error={err('name')}
-              required
-              data-autofocus
+              data={[
+                { value: 'trivy', label: 'Trivy' },
+                { value: 'grype', label: 'Grype' },
+                { value: 'webhook', label: 'Webhook' },
+                { value: 'metadefender', label: 'MetaDefender' },
+                { value: 'clamav', label: 'ClamAV' },
+              ]}
             />
-            <div>
-              <Text size="sm" fw={500} mb={4}>
-                Type
-              </Text>
-              <SegmentedControl
-                fullWidth
-                value={f.type}
-                onChange={(v) => set('type', v as ScannerType)}
-                disabled={editing}
-                data={[
-                  { value: 'trivy', label: 'Trivy' },
-                  { value: 'grype', label: 'Grype' },
-                  { value: 'webhook', label: 'Webhook' },
-                  { value: 'metadefender', label: 'MetaDefender' },
-                ]}
-              />
-            </div>
-          </SimpleGrid>
-          <Text size="xs" c="dimmed" mt={-8}>
-            {TYPE_HELP[f.type]}
-          </Text>
+            <Text size="xs" c="dimmed" mt={6}>
+              {TYPE_HELP[f.type]}
+            </Text>
+          </div>
+          <TextInput
+            label="Name"
+            description="Referenced by repositories' scan settings"
+            placeholder={f.type}
+            value={f.name}
+            onChange={(e) => set('name', e.currentTarget.value.toLowerCase())}
+            disabled={editing}
+            error={err('name')}
+            required
+            data-autofocus
+          />
 
           {f.type === 'trivy' && (
             <SimpleGrid cols={{ base: 1, sm: 2 }}>
@@ -425,8 +468,52 @@ function ScannerModal({ scanner, onClose }: { scanner: Scanner | null; onClose: 
               />
             </>
           )}
-          <SimpleGrid cols={{ base: 1, sm: f.type === 'webhook' || f.type === 'metadefender' ? 2 : 3 }}>
-            {f.type !== 'webhook' && f.type !== 'metadefender' && (
+          {f.type === 'clamav' && (
+            <>
+              <SimpleGrid cols={{ base: 1, sm: 3 }}>
+                <TextInput
+                  label="URL"
+                  description="clamav-rest service"
+                  placeholder="http://clamav:9000"
+                  value={f.url}
+                  onChange={(e) => set('url', e.currentTarget.value)}
+                  error={err('url')}
+                  required
+                />
+                <NumberInput
+                  label="Concurrency"
+                  description="Files of a component scanned at once (default 2)"
+                  placeholder="2"
+                  min={1}
+                  max={16}
+                  value={f.concurrency}
+                  onChange={(v) => set('concurrency', typeof v === 'number' ? v : '')}
+                />
+                <NumberInput
+                  label="Max file size (MB)"
+                  description="The service's MAX_FILE_SIZE; larger files fail without being sent"
+                  placeholder="no limit"
+                  min={0}
+                  max={4096}
+                  value={f.maxFileSizeMb}
+                  onChange={(v) => set('maxFileSizeMb', typeof v === 'number' ? v : '')}
+                />
+              </SimpleGrid>
+              <Textarea
+                label="CA certificate"
+                description="PEM certificates to trust for the URL, if it uses HTTPS with an internal CA"
+                placeholder="-----BEGIN CERTIFICATE-----"
+                autosize
+                minRows={2}
+                maxRows={6}
+                value={f.caCertificate}
+                onChange={(e) => set('caCertificate', e.currentTarget.value)}
+                styles={{ input: { fontFamily: 'var(--mantine-font-family-monospace)', fontSize: 12 } }}
+              />
+            </>
+          )}
+          <SimpleGrid cols={{ base: 1, sm: f.type === 'webhook' || fileScanner ? 2 : 3 }}>
+            {f.type !== 'webhook' && !fileScanner && (
               <TextInput
                 label="Binary"
                 description={`Path to the CLI (default "${f.type}")`}
@@ -440,11 +527,11 @@ function ScannerModal({ scanner, onClose }: { scanner: Scanner | null; onClose: 
               description={
                 f.type === 'webhook'
                   ? 'Time allowed for the callback (default 900)'
-                  : f.type === 'metadefender'
+                  : fileScanner
                     ? 'Per component, all files (default 600)'
                     : 'Per scan'
               }
-              placeholder={f.type === 'webhook' ? '900' : f.type === 'metadefender' ? '600' : '300'}
+              placeholder={f.type === 'webhook' ? '900' : fileScanner ? '600' : '300'}
               min={1}
               value={f.timeoutSeconds}
               onChange={(v) => set('timeoutSeconds', typeof v === 'number' ? v : '')}
@@ -457,7 +544,7 @@ function ScannerModal({ scanner, onClose }: { scanner: Scanner | null; onClose: 
               onChange={(v) => set('rescanIntervalHours', typeof v === 'number' ? v : '')}
             />
           </SimpleGrid>
-          {f.type !== 'webhook' && f.type !== 'metadefender' && (
+          {f.type !== 'webhook' && !fileScanner && (
             <TagsInput
               label="Extra arguments"
               description={
@@ -516,6 +603,7 @@ function ScannerModal({ scanner, onClose }: { scanner: Scanner | null; onClose: 
           />
           {f.type === 'webhook' && <WebhookHelp />}
           {f.type === 'metadefender' && <MetaDefenderHelp />}
+          {f.type === 'clamav' && <ClamAVHelp />}
           <Group justify="flex-end">
             <Button variant="default" onClick={onClose}>
               Cancel
@@ -533,6 +621,7 @@ function ScannerModal({ scanner, onClose }: { scanner: Scanner | null; onClose: 
 function target(s: Scanner): string {
   if (s.type === 'webhook') return s.webhook?.url ?? '';
   if (s.type === 'metadefender') return [s.metadefender?.url, s.metadefender?.rule].filter(Boolean).join(' · ');
+  if (s.type === 'clamav') return s.clamav?.url ?? '';
   if (s.type === 'trivy') return s.trivy?.serverUrl || s.trivy?.binary || 'trivy';
   return s.grype?.binary || 'grype';
 }
@@ -625,7 +714,7 @@ export default function ScannersPage() {
           <EmptyState
             icon={<IconRadar2 size={28} stroke={1.5} />}
             title="No scanners"
-            description="Add a Trivy or Grype scanner, MetaDefender Core for malware analysis, or connect your own scanning service with a webhook. Then select it in a repository's scanning settings."
+            description="Add a Trivy or Grype scanner, MetaDefender Core or ClamAV for malware analysis, or connect your own scanning service with a webhook. Then select it in a repository's scanning settings."
             action={
               <Button leftSection={<IconPlus size={16} />} onClick={() => setEditing('new')}>
                 Add scanner

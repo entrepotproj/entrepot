@@ -55,6 +55,10 @@ func scannerToAPI(sc *store.Scanner) apigen.Scanner {
 			Concurrency: optInt(m.Concurrency), HashLookup: m.HashLookup, MaxResultAgeHours: optInt(m.MaxResultAgeHours),
 			WebUrl: optStr(m.WebURL), CaCertificate: optStr(m.CACertificate)}
 	}
+	if c := cfg.ClamAV; c != nil {
+		out.Clamav = &apigen.ClamAVSettings{Url: c.URL, TimeoutSeconds: optInt(c.TimeoutSeconds), Concurrency: optInt(c.Concurrency),
+			MaxFileSizeMb: optInt(c.MaxFileSizeMB), CaCertificate: optStr(c.CACertificate)}
+	}
 	return out
 }
 
@@ -195,8 +199,29 @@ func (s *Server) scannerConfig(in apigen.ScannerInput, prev *store.Scanner) (*st
 			md.APIKey = old.MetaDefender.APIKey
 		}
 		cfg.MetaDefender = md
+	case scan.TypeClamAV:
+		c := in.Clamav
+		if c == nil || !isHTTPURL(strings.TrimSpace(c.Url)) {
+			return nil, errBad("clamav.url (an http(s) URL of a clamav-rest service) is required for clamav scanners")
+		}
+		if err := checkTimeout(c.TimeoutSeconds); err != nil {
+			return nil, err
+		}
+		cs := &scan.ClamAVSettings{URL: strings.TrimRight(strings.TrimSpace(c.Url), "/"), TimeoutSeconds: deref(c.TimeoutSeconds),
+			Concurrency: deref(c.Concurrency), MaxFileSizeMB: deref(c.MaxFileSizeMb),
+			CACertificate: strings.TrimSpace(deref(c.CaCertificate))}
+		if cs.Concurrency < 0 || cs.Concurrency > scan.MaxClamAVConcurrency {
+			return nil, errBad(fmt.Sprintf("clamav.concurrency must be between 0 and %d", scan.MaxClamAVConcurrency))
+		}
+		if cs.MaxFileSizeMB < 0 || cs.MaxFileSizeMB > scan.MaxClamAVFileSizeMB {
+			return nil, errBad(fmt.Sprintf("clamav.maxFileSizeMb must be between 0 and %d", scan.MaxClamAVFileSizeMB))
+		}
+		if cs.CACertificate != "" && !x509.NewCertPool().AppendCertsFromPEM([]byte(cs.CACertificate)) {
+			return nil, errBad("clamav.caCertificate must contain PEM certificates")
+		}
+		cfg.ClamAV = cs
 	default:
-		return nil, errBad("type must be trivy, grype, webhook or metadefender")
+		return nil, errBad("type must be trivy, grype, webhook, metadefender or clamav")
 	}
 	if err := cfg.Seal(s.Secrets); err != nil {
 		return nil, err
