@@ -198,7 +198,7 @@ jobs:
           mkdir many && for i in $(seq 20); do echo "file $i" > "many/f$i.txt"; done && tar czf many.tar.gz many
           put many.tar.gz
           code=$(get many.tar.gz); cat body.txt; echo
-          test "$code" = 403 && grep -q 'BLOCKED:Heuristics.Limits.Exceeded' body.txt
+          test "$code" = 403 && grep -q 'clamav refused many.tar.gz: Heuristics.Limits.Exceeded.MaxFiles' body.txt
       - name: Only Entrepot's pods reach ClamAV
         env:
           CLAMAV_IMAGE: ajilaag/clamav-rest:0.6.8

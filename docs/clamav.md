@@ -132,8 +132,9 @@ scan files over 2 GB, so `MAX_FILE_SIZE` can be at most `2000M`.
   Beyond them clamd stops scanning that file and reports it **clean**,
   unless `AlertExceedsMax` is on: then it is a
   `BLOCKED:Heuristics.Limits.Exceeded.<limit>` finding, which blocks the
-  component like any finding and which a waiver for that exact finding
-  releases.
+  component like any finding (`clamav refused many.tar.gz:
+  Heuristics.Limits.Exceeded.MaxFiles — downloads are blocked…`) and which
+  a waiver for that exact finding releases.
 * The Helm chart turns `AlertExceedsMax` on, raises the limits, and sets
   `MaxScanTime` to 5 minutes. Running clamav-rest yourself, add
   `AlertExceedsMax yes` to its `clamd.conf` (see [Helm chart](#helm-chart)
