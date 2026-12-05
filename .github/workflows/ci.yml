@@ -71,12 +71,15 @@ jobs:
             sleep 2
           done
           curl -fsS http://localhost:9000/version
-      - name: The chart's fsGroup matches the image's clamav user
+      - name: The chart's user and group match the image's clamav user
         run: |
+          uid=$(docker run --rm --entrypoint id "$CLAMAV_IMAGE" -u)
           gid=$(docker run --rm --entrypoint id "$CLAMAV_IMAGE" -g)
           echo "clamav user: $(docker run --rm --entrypoint id "$CLAMAV_IMAGE")"
-          grep -q "fsGroup: $gid$" deploy/helm/entrepot/values.yaml || {
-            echo "::error::deploy/helm/entrepot/values.yaml scanning.clamav.podSecurityContext.fsGroup should be $gid"; exit 1; }
+          for want in "runAsUser: $uid" "runAsGroup: $gid" "fsGroup: $gid"; do
+            grep -q "^      ${want}$" deploy/helm/entrepot/values.yaml || {
+              echo "::error::deploy/helm/entrepot/values.yaml scanning.clamav.podSecurityContext should have ${want}"; exit 1; }
+          done
       - name: Driver against real ClamAV
         env:
           CLAMAV_REST_URL: http://localhost:9000

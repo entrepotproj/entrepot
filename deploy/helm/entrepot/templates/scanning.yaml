@@ -205,6 +205,8 @@ spec:
       containers:
         - name: clamav
           image: {{ $c.image }}
+          securityContext:
+            {{- toYaml $c.securityContext | nindent 12 }}
           env:
             - {name: MAX_FILE_SIZE, value: {{ $c.maxFileSize | quote }}}
             - {name: MAX_SCAN_SIZE, value: {{ $c.maxScanSize | quote }}}
