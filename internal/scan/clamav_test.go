@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -198,10 +199,28 @@ func TestClamAVScannerAPI(t *testing.T) {
 		Message string `json:"message"`
 		Version string `json:"version"`
 	}
+	srv.Do(func(s *clamfake.Server) { s.SignatureDate = clamDate(5 * time.Hour) })
 	inst.JSON("POST", "/scanners/clam/test", nil, http.StatusOK, &res)
 	if !res.OK || res.Version != "ClamAV 1.4.3" || !strings.Contains(res.Message, "signatures 27510") ||
-		!strings.Contains(res.Message, "EICAR test file is detected") {
+		!strings.Contains(res.Message, ", 5 hours old;") || !strings.Contains(res.Message, "EICAR test file is detected") {
 		t.Fatalf("test: %+v", res)
+	}
+
+	// With maxSignatureAgeHours, stale signatures fail the test.
+	inst.JSON("PUT", "/scanners/clam", map[string]any{"name": "clam", "type": "clamav",
+		"clamav": map[string]any{"url": srv.URL, "maxSignatureAgeHours": 48}}, http.StatusOK, nil)
+	var age struct {
+		ClamAV struct {
+			MaxSignatureAgeHours int `json:"maxSignatureAgeHours"`
+		} `json:"clamav"`
+	}
+	if inst.JSON("GET", "/scanners/clam", nil, http.StatusOK, &age); age.ClamAV.MaxSignatureAgeHours != 48 {
+		t.Fatalf("maxSignatureAgeHours: %+v", age)
+	}
+	srv.Do(func(s *clamfake.Server) { s.SignatureDate = clamDate(100 * time.Hour) })
+	inst.JSON("POST", "/scanners/clam/test", nil, http.StatusOK, &res)
+	if res.OK || !strings.Contains(res.Message, "is 4 days 4 hours old, more than maxSignatureAgeHours (48)") {
+		t.Fatalf("test with stale signatures: %+v", res)
 	}
 	srv.Do(func(s *clamfake.Server) { s.Down = true })
 	inst.JSON("POST", "/scanners/clam/test", nil, http.StatusOK, &res)
@@ -215,9 +234,84 @@ func TestClamAVScannerAPI(t *testing.T) {
 		{"url": srv.URL, "concurrency": 99},
 		{"url": srv.URL, "maxFileSizeMb": -1},
 		{"url": srv.URL, "maxFileSizeMb": 99999},
+		{"url": srv.URL, "maxSignatureAgeHours": -1},
+		{"url": srv.URL, "maxSignatureAgeHours": 8761},
 		{"url": srv.URL, "caCertificate": "not a certificate"},
 	} {
 		inst.JSON("POST", "/scanners", map[string]any{"name": "clam2", "type": "clamav", "clamav": bad},
 			http.StatusBadRequest, nil)
 	}
+}
+
+// clamDate formats a time as clamd reports signature dates.
+func clamDate(age time.Duration) string {
+	return time.Now().UTC().Add(-age).Format("Mon Jan _2 15:04:05 2006")
+}
+
+// Signatures older than maxSignatureAgeHours fail scans: with blockOnError
+// downloads stay blocked until the signatures are updated and the scan is
+// retried.
+func TestClamAVStaleSignatures(t *testing.T) {
+	inst, srv := newClamInst(t, func(c *config.Config) { c.Scan.ErrorRetryInterval = time.Millisecond })
+	inst.JSON("POST", "/scanners", map[string]any{"name": "clam-fresh", "type": "clamav",
+		"clamav": map[string]any{"url": srv.URL, "maxSignatureAgeHours": 48}}, http.StatusCreated, nil)
+	srv.Do(func(s *clamfake.Server) { s.SignatureDate = clamDate(10 * 24 * time.Hour) })
+	inst.CreateRepo("py-clam-fresh", "pypi", "hosted", scanSettings([]string{"clam-fresh"}, "quarantine",
+		map[string]any{"blockUntilScanned": true, "blockOnError": true}))
+	startWorkers(t, inst)
+
+	whl, name := markedWheel(t, "demo", "1.0", "")
+	testutil.Expect(t, uploadFile(t, inst, "py-clam-fresh", name, whl), http.StatusCreated)
+	c := findComponent(t, inst, "py-clam-fresh", "demo", "1.0")
+	s := waitState(t, inst, c.ID, "error")
+	if !strings.Contains(s.Results[0].Error, "signatures out of date: 27510 (") {
+		t.Fatalf("error: %+v", s.Results)
+	}
+	if n := len(srv.Scans()); n != 0 {
+		t.Fatalf("%d files sent with stale signatures", n)
+	}
+	url := "/repository/py-clam-fresh/packages/demo/1.0/" + name
+	testutil.Expect(t, inst.Do("GET", url, testutil.BootstrapToken, nil), http.StatusForbidden)
+
+	srv.Do(func(s *clamfake.Server) { s.Signature, s.SignatureDate = "27520", clamDate(time.Hour) })
+	if n, err := inst.App.Scan.RetryNow(context.Background()); err != nil || n != 1 {
+		t.Fatalf("retries = %d, %v", n, err)
+	}
+	waitState(t, inst, c.ID, "clean")
+	testutil.Expect(t, inst.Do("GET", url, testutil.BootstrapToken, nil), http.StatusOK)
+
+	// Metrics: the failed attempts and the clean scan, the file sent, and
+	// when the signatures used were published.
+	errs := metric(t, inst, `entrepot_scan_jobs_total{result="error",scanner="clam-fresh",type="clamav"}`)
+	if errs < 1 {
+		t.Errorf("failed scans: %v", errs)
+	}
+	for series, want := range map[string]float64{
+		`entrepot_scan_jobs_total{result="clean",scanner="clam-fresh",type="clamav"}`: 1,
+		`entrepot_scan_files_total{scanner="clam-fresh",source="scanned"}`:            1,
+		`entrepot_scan_duration_seconds_count{scanner="clam-fresh",type="clamav"}`:    errs + 1,
+	} {
+		if got := metric(t, inst, series); got != want {
+			t.Errorf("%s = %v, want %v", series, got, want)
+		}
+	}
+	if ts := metric(t, inst, `entrepot_scan_signatures_timestamp_seconds{scanner="clam-fresh"}`); time.Since(time.Unix(int64(ts), 0)).Round(time.Hour) != time.Hour {
+		t.Errorf("signatures timestamp %v", ts)
+	}
+}
+
+// metric reads one series from /metrics (-1 if it is missing).
+func metric(t *testing.T, inst *testutil.Instance, series string) float64 {
+	t.Helper()
+	body := testutil.Expect(t, inst.Do("GET", "/metrics", "", nil), http.StatusOK)
+	for _, line := range strings.Split(body, "\n") {
+		if v, ok := strings.CutPrefix(line, series+" "); ok {
+			f, err := strconv.ParseFloat(v, 64)
+			if err != nil {
+				t.Fatalf("%s: %v", line, err)
+			}
+			return f
+		}
+	}
+	return -1
 }

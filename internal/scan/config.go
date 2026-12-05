@@ -139,6 +139,9 @@ type ClamAVSettings struct {
 	// MaxFileSizeMB refuses larger files without sending them (0: no
 	// limit), matching the service's MAX_FILE_SIZE.
 	MaxFileSizeMB int `json:"maxFileSizeMb,omitempty"`
+	// MaxSignatureAgeHours fails scans and the scanner test while the
+	// service's signatures are older (0: no limit).
+	MaxSignatureAgeHours int `json:"maxSignatureAgeHours,omitempty"`
 	// CACertificate is a PEM bundle trusted for the URL (internal CAs).
 	CACertificate string `json:"caCertificate,omitempty"`
 }
@@ -149,6 +152,9 @@ const (
 	DefaultClamAVConcurrency = 2
 	MaxClamAVConcurrency     = 16
 	MaxClamAVFileSizeMB      = 4096
+	// MaxClamAVSignatureAgeHours is the largest maxSignatureAgeHours (a
+	// year).
+	MaxClamAVSignatureAgeHours = 8760
 )
 
 // Timeout is the time allowed for one component.
@@ -168,6 +174,14 @@ func (c *ClamAVSettings) Parallel() int {
 		return MaxClamAVConcurrency
 	}
 	return c.Concurrency
+}
+
+// MaxSignatureAge is the oldest the signatures may be (0: no limit).
+func (c *ClamAVSettings) MaxSignatureAge() time.Duration {
+	if c == nil || c.MaxSignatureAgeHours <= 0 {
+		return 0
+	}
+	return time.Duration(c.MaxSignatureAgeHours) * time.Hour
 }
 
 // MaxFileSize is the largest file sent, in bytes (0: no limit).

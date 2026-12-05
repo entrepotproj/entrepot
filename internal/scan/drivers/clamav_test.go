@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/entrepotproj/entrepot/internal/scan/drivers"
 	"github.com/entrepotproj/entrepot/internal/scan/drivers/clamfake"
@@ -176,5 +177,60 @@ func TestClamAVCheck(t *testing.T) {
 	srv.Do(func(s *clamfake.Server) { s.Down = true })
 	if _, err := c.Check(context.Background()); err == nil {
 		t.Fatal("check passed with clamd down")
+	}
+}
+
+// clamDate formats a time as clamd reports signature dates.
+func clamDate(age time.Duration) string {
+	return time.Now().UTC().Add(-age).Format("Mon Jan _2 15:04:05 2006")
+}
+
+// Scans and checks fail, without sending anything, while the signatures are
+// older than MaxSignatureAge, and pass once they are updated.
+func TestClamAVSignatureAge(t *testing.T) {
+	ctx := context.Background()
+	c, srv := newClam(t)
+	c.MaxSignatureAge = 48 * time.Hour
+	f := clamFile("a.txt", "", []byte("hello"))
+
+	srv.Do(func(s *clamfake.Server) { s.SignatureDate = clamDate(72 * time.Hour) })
+	_, err := c.Scan(ctx, filesTarget(f))
+	if !errors.Is(err, drivers.ErrClamAVSignaturesTooOld) || !strings.Contains(err.Error(), "signatures out of date: 27510 (") ||
+		!strings.Contains(err.Error(), ") is 3 days 0 hours old, more than maxSignatureAgeHours (48)") {
+		t.Fatalf("stale signatures: %v", err)
+	}
+	if n := len(srv.Scans()); n != 0 {
+		t.Fatalf("%d files sent with stale signatures", n)
+	}
+	h, err := c.Check(ctx)
+	if !errors.Is(err, drivers.ErrClamAVSignaturesTooOld) || h == nil || h.Age() != "3 days 0 hours old" {
+		t.Fatalf("check with stale signatures: %+v %v", h, err)
+	}
+
+	srv.Do(func(s *clamfake.Server) { s.Signature, s.SignatureDate = "27513", clamDate(5*time.Hour) })
+	o, err := c.Scan(ctx, filesTarget(f))
+	if err != nil || !strings.HasPrefix(o.DBVersion, "27513") {
+		t.Fatalf("fresh signatures: %+v %v", o, err)
+	}
+	if age := time.Since(o.DBTime); age < 5*time.Hour || age > 6*time.Hour {
+		t.Fatalf("DBTime %v (age %v)", o.DBTime, age)
+	}
+	if h, err := c.Check(ctx); err != nil || h.Age() != "5 hours old" {
+		t.Fatalf("check with fresh signatures: %+v %v", h, err)
+	}
+
+	// An unreadable date fails while a limit is set; without one it's
+	// only reported.
+	srv.Do(func(s *clamfake.Server) { s.Signature, s.SignatureDate = "27514", "" })
+	if _, err := c.Scan(ctx, filesTarget(f)); err == nil || !strings.Contains(err.Error(), "cannot read the signature date") {
+		t.Fatalf("no date: %v", err)
+	}
+	c.MaxSignatureAge = 0
+	o, err = c.Scan(ctx, filesTarget(f))
+	if err != nil || !o.DBTime.IsZero() {
+		t.Fatalf("no date, no limit: %+v %v", o, err)
+	}
+	if h, err := c.Check(ctx); err != nil || h.Age() != "" {
+		t.Fatalf("check without a date: %+v %v", h, err)
 	}
 }

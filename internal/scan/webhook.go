@@ -445,6 +445,9 @@ func (s *Service) TestScanner(ctx context.Context, sc *store.Scanner) TestResult
 			return TestResult{Message: err.Error()}
 		}
 		h, err := cv.Check(ctx)
+		if h != nil {
+			observeSignatures(ls.Name, h.SignatureTime)
+		}
 		if err != nil {
 			v := ""
 			if h != nil {
@@ -452,7 +455,11 @@ func (s *Service) TestScanner(ctx context.Context, sc *store.Scanner) TestResult
 			}
 			return TestResult{Message: err.Error(), Version: v}
 		}
-		msg := h.Version + " is ready: signatures " + h.Signatures + "; a harmless file is clean and the EICAR test file is detected"
+		sigs := h.Signatures
+		if age := h.Age(); age != "" {
+			sigs += ", " + age
+		}
+		msg := h.Version + " is ready: signatures " + sigs + "; a harmless file is clean and the EICAR test file is detected"
 		return TestResult{OK: true, Message: msg, Version: h.Version}
 	default:
 		dir, err := s.workDir("test0000")
