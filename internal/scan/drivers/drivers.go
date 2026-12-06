@@ -120,6 +120,9 @@ type Outcome struct {
 	Findings       []Finding
 	ScannerVersion string
 	DBVersion      string
+	// DBTime is when the scanner's signatures or database were published,
+	// if the scanner reports it.
+	DBTime time.Time
 	// Files of a KindFiles target.
 	Files []FileResult
 }

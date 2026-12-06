@@ -162,6 +162,12 @@ spec:
 {{- end }}
 {{- if .Values.scanning.clamav.enabled }}
 {{- $c := .Values.scanning.clamav }}
+{{- /* clamd.conf options clamav-rest has no variable for. */}}
+{{- $clamd := list (printf "MaxScanTime %d" (int64 $c.maxScanTime)) }}
+{{- if $c.alertExceedsMax }}
+{{- $clamd = append $clamd "AlertExceedsMax yes" }}
+{{- end }}
+{{- $clamd = concat $clamd ($c.clamdConfig | default list) }}
 ---
 apiVersion: v1
 kind: Service
@@ -202,10 +208,39 @@ spec:
     spec:
       securityContext:
         {{- toYaml $c.podSecurityContext | nindent 8 }}
+      initContainers:
+        # clamav-rest builds its clamd.conf from /etc/clamav/clamd.conf when
+        # it starts: this adds the chart's options to a copy of that file.
+        - name: clamd-config
+          image: {{ $c.image }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              for f in /etc/clamav/*; do
+                if [ -f "$f" ]; then cp "$f" /clamd-config/; fi
+              done
+              test -f /clamd-config/clamd.conf
+              printf '\n# Added by the Entrepot Helm chart\n%s\n' "$CLAMD_CONFIG" >> /clamd-config/clamd.conf
+          env:
+            - name: CLAMD_CONFIG
+              value: {{ join "\n" $clamd | quote }}
+          securityContext:
+            {{- toYaml $c.securityContext | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - name: clamd-config
+              mountPath: /clamd-config
       containers:
         - name: clamav
           image: {{ $c.image }}
+          securityContext:
+            {{- toYaml $c.securityContext | nindent 12 }}
           env:
+            {{- if not (hasKey $c.env "TZ") }}
+            - {name: TZ, value: UTC}
+            {{- end }}
             - {name: MAX_FILE_SIZE, value: {{ $c.maxFileSize | quote }}}
             - {name: MAX_SCAN_SIZE, value: {{ $c.maxScanSize | quote }}}
             - {name: MAX_FILES, value: {{ $c.maxFiles | quote }}}
@@ -234,6 +269,8 @@ spec:
           resources:
             {{- toYaml $c.resources | nindent 12 }}
           volumeMounts:
+            - name: clamd-config
+              mountPath: /etc/clamav
             - name: tmp
               mountPath: /clamav/tmp
             {{- if $c.persistence.enabled }}
@@ -241,6 +278,9 @@ spec:
               mountPath: /clamav/data
             {{- end }}
       volumes:
+        - name: clamd-config
+          emptyDir:
+            sizeLimit: 1Mi
         - name: tmp
           emptyDir:
             sizeLimit: {{ $c.tmpSize }}
@@ -257,4 +297,34 @@ spec:
           requests:
             storage: {{ $c.persistence.size }}
   {{- end }}
+{{- if $c.networkPolicy.enabled }}
+---
+# clamav-rest has no authentication: only Entrepot (server and scan-worker
+# pods of this release) and the configured extra peers may connect.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-clamav
+  labels:
+    {{- include "entrepot.labels" . | nindent 4 }}
+    app.kubernetes.io/component: clamav
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "entrepot.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: clamav
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "entrepot.selectorLabels" . | nindent 14 }}
+            matchExpressions:
+              - {key: app.kubernetes.io/component, operator: In, values: [server, scan-worker]}
+        {{- with $c.networkPolicy.extraFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 9000}
+{{- end }}
 {{- end }}

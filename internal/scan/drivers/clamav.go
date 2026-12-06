@@ -36,6 +36,10 @@ type ClamAV struct {
 	// MaxFileSize refuses larger files without sending them (0: no
 	// limit); set it to the service's MAX_FILE_SIZE.
 	MaxFileSize int64
+	// MaxSignatureAge fails scans and checks while the signatures are
+	// older than this (0: no limit), so a service whose updates stopped
+	// can't keep passing files.
+	MaxSignatureAge time.Duration
 	// Client sends the requests; it must not set a total timeout (uploads
 	// of large files are bounded by the context).
 	Client *http.Client
@@ -63,6 +67,9 @@ type ClamVersion struct {
 
 // ErrClamAVTooLarge reports a file larger than the service accepts.
 var ErrClamAVTooLarge = errors.New("larger than the ClamAV size limit")
+
+// ErrClamAVSignaturesTooOld reports signatures older than MaxSignatureAge.
+var ErrClamAVSignaturesTooOld = errors.New("clamav: signatures out of date")
 
 // clamFlight collapses concurrent scans of the same content (two jobs
 // scanning components that share a file, Docker layers shared by tags).
@@ -93,8 +100,12 @@ func (c *ClamAV) Scan(ctx context.Context, t Target) (*Outcome, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := c.checkSignatures(v); err != nil {
+		return nil, err
+	}
 	out := &Outcome{Status: StatusOK, Files: make([]FileResult, len(t.Files)),
 		ScannerVersion: "ClamAV " + v.Engine, DBVersion: v.db()}
+	out.DBTime, _ = v.SignatureTime()
 	findings := make([][]Finding, len(t.Files))
 	g, gctx := errgroup.WithContext(ctx)
 	n := c.Concurrency
@@ -283,6 +294,49 @@ func (c *ClamAV) version(ctx context.Context) (*ClamVersion, error) {
 	return &v, nil
 }
 
+// signatureTimeLayout is clamd's signature date (ctime format). clamd
+// writes it in its own time zone: the Helm chart runs it in UTC, while the
+// clamav-rest image defaults to Europe/Zurich (1 to 2 hours ahead).
+const signatureTimeLayout = "Mon Jan 2 15:04:05 2006"
+
+// SignatureTime is when the loaded signatures were published, read as
+// UTC; ok is false when the service did not report a readable date.
+func (v *ClamVersion) SignatureTime() (t time.Time, ok bool) {
+	t, err := time.Parse(signatureTimeLayout, strings.Join(strings.Fields(v.SignatureDate), " "))
+	return t, err == nil
+}
+
+// checkSignatures fails when the signatures are older than
+// MaxSignatureAge, or their date can't be read while a limit is set.
+func (c *ClamAV) checkSignatures(v *ClamVersion) error {
+	if c.MaxSignatureAge <= 0 {
+		return nil
+	}
+	t, ok := v.SignatureTime()
+	if !ok {
+		return fmt.Errorf("clamav: cannot read the signature date %q, so maxSignatureAgeHours can't be checked", v.SignatureDate)
+	}
+	if age := time.Since(t); age > c.MaxSignatureAge {
+		return fmt.Errorf("%w: %s is %s old, more than maxSignatureAgeHours (%d); check that freshclam can update them (its log, network access or private mirror)",
+			ErrClamAVSignaturesTooOld, v.db(), ageString(age), int(c.MaxSignatureAge/time.Hour))
+	}
+	return nil
+}
+
+// ageString formats a signature age for people: minutes, hours or days.
+func ageString(d time.Duration) string {
+	switch h := int(d / time.Hour); {
+	case d < 0:
+		return "0 minutes"
+	case h >= 48:
+		return fmt.Sprintf("%d days %d hours", h/24, h%24)
+	case h >= 2:
+		return fmt.Sprintf("%d hours", h)
+	default:
+		return fmt.Sprintf("%d minutes", int(d/time.Minute))
+	}
+}
+
 func (v *ClamVersion) db() string {
 	if v.Signature == "" {
 		return ""
@@ -306,17 +360,32 @@ func (c *ClamAV) Version(ctx context.Context) (string, string, error) {
 type ClamHealth struct {
 	Version    string
 	Signatures string
+	// SignatureTime is when the signatures were published (zero when the
+	// service did not report a readable date).
+	SignatureTime time.Time
+}
+
+// Age describes the signatures' age, e.g. "5 hours old" ("" if unknown).
+func (h *ClamHealth) Age() string {
+	if h.SignatureTime.IsZero() {
+		return ""
+	}
+	return ageString(time.Since(h.SignatureTime)) + " old"
 }
 
 // Check verifies that clamd answers through the service and detects the
-// EICAR test file (so its signatures are loaded), and that a harmless file
-// is clean.
+// EICAR test file (so its signatures are loaded), that a harmless file is
+// clean, and that the signatures are within MaxSignatureAge.
 func (c *ClamAV) Check(ctx context.Context) (*ClamHealth, error) {
 	v, err := c.version(ctx)
 	if err != nil {
 		return nil, err
 	}
 	h := &ClamHealth{Version: "ClamAV " + v.Engine, Signatures: v.db()}
+	h.SignatureTime, _ = v.SignatureTime()
+	if err := c.checkSignatures(v); err != nil {
+		return h, err
+	}
 	clean := "Entrepot ClamAV connection check.\n"
 	vd, err := c.scanFile(ctx, bytesFile("entrepot-check.txt", clean))
 	if err != nil {

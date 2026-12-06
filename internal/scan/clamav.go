@@ -16,7 +16,8 @@ func (s *Service) clamAV(ls *loadedScanner) (*drivers.ClamAV, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &drivers.ClamAV{URL: c.URL, Concurrency: c.Parallel(), MaxFileSize: c.MaxFileSize(), Client: hc}, nil
+	return &drivers.ClamAV{URL: c.URL, Concurrency: c.Parallel(), MaxFileSize: c.MaxFileSize(),
+		MaxSignatureAge: c.MaxSignatureAge(), Client: hc}, nil
 }
 
 // fileDriver builds the driver of a file scanner (MetaDefender or ClamAV).

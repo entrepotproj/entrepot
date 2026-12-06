@@ -130,7 +130,8 @@ sent layer by layer, for the same platforms as image scans; see
   * At most `scan.maxHolds` downloads are held per process; more get `503`
     at once. Draining pods answer held downloads with `503`.
   * Prometheus: `entrepot_scan_hold_duration_seconds{outcome}` (served,
-    blocked, timeout, cancelled, refused) and `entrepot_scan_holds_active`.
+    blocked, timeout, cancelled, refused) and `entrepot_scan_holds_active`
+    (see [Metrics](#metrics)).
   * Choose the hold per format: clients and load balancers time out on a
     response that sends nothing.
 
@@ -319,6 +320,33 @@ auth:
   table.
 
 Feedback is best effort. Errors are logged and never fail a scan.
+
+## Metrics
+
+Each process (server or scan worker) exports these on `/metrics`:
+
+| Metric | Labels | |
+|---|---|---|
+| `entrepot_scan_jobs_total` | `scanner`, `type`, `result` | scans run, by result: `clean`, `findings`, `unsupported`, `error` (each failed attempt). Webhook scanners are not counted: their results arrive by callback |
+| `entrepot_scan_duration_seconds` | `scanner`, `type` | time to scan one component, all its files or layers (histogram, scans that finished or failed) |
+| `entrepot_scan_files_total` | `scanner`, `source` | files and Docker layers checked by MetaDefender and ClamAV: `scanned` (sent) or `cached` (an earlier verdict for the same content reused) |
+| `entrepot_scan_signatures_timestamp_seconds` | `scanner` | when the signatures used for the scanner's last scan or test were published, as a Unix time (ClamAV) |
+| `entrepot_scan_hold_duration_seconds` | `outcome` | how long downloads were held for a verdict: `served`, `blocked`, `timeout`, `cancelled`, `refused` |
+| `entrepot_scan_holds_active` | | downloads held now |
+
+For example, as Prometheus alerts:
+
+```yaml
+- alert: EntrepotScansFailing
+  expr: sum by (scanner) (rate(entrepot_scan_jobs_total{result="error"}[15m])) > 0
+  for: 30m
+- alert: EntrepotClamAVSignaturesOld
+  expr: time() - max by (scanner) (entrepot_scan_signatures_timestamp_seconds) > 48 * 3600
+```
+
+The signatures timestamp is set when a scan or the scanner test runs, so it
+can't show signatures that were updated since. Combine it with the
+scanner's `maxSignatureAgeHours`, which checks on every scan.
 
 ## Limitations
 

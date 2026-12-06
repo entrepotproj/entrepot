@@ -868,6 +868,9 @@ type ClamAVSettings struct {
 	// MaxFileSizeMb Files larger than this are not sent and the scan fails (0 = no limit). Set it to the service's MAX_FILE_SIZE so oversized layers fail fast.
 	MaxFileSizeMb *int `json:"maxFileSizeMb,omitempty"`
 
+	// MaxSignatureAgeHours Scans fail (and with blockOnError, downloads stay blocked), and so does the scanner test, while the service's signatures are older than this many hours (0 = no limit). ClamAV publishes signatures at least daily, so 48 catches updates that stopped.
+	MaxSignatureAgeHours *int `json:"maxSignatureAgeHours,omitempty"`
+
 	// TimeoutSeconds Time allowed to scan all files of a component (default 600)
 	TimeoutSeconds *int `json:"timeoutSeconds,omitempty"`
 

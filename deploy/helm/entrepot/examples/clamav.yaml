@@ -1,6 +1,7 @@
 # ClamAV scanning with the chart's bundled clamav-rest service. After
-# install, register the scanner (see NOTES) and select it in a repository's
-# scanning settings, e.g. quarantine with blockUntilScanned and holdSeconds.
+# install, register the scanner (see NOTES; set maxSignatureAgeHours) and
+# select it in a repository's scanning settings, e.g. quarantine with
+# blockUntilScanned, holdSeconds and blockOnError.
 baseURL: https://entrepot.example.com
 database:
   existingSecret: entrepot-db          # key: database-url
@@ -10,6 +11,16 @@ scanning:
     enabled: true
     # Layers up to 2000M are scanned; larger ones fail the scan.
     maxFileSize: 2000M
+    # Files beyond clamd's limits are BLOCKED findings (the default).
+    alertExceedsMax: true
+    clamdConfig:
+      - AlertEncrypted yes       # encrypted archives are BLOCKED findings too
+    # Only Entrepot connects; let Prometheus in the monitoring namespace too.
+    networkPolicy:
+      enabled: true
+      extraFrom:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
     resources:
       requests: {cpu: "1", memory: 2Gi}
       limits: {memory: 4Gi}

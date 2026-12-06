@@ -1451,6 +1451,8 @@ export interface components {
             concurrency?: number;
             /** @description Files larger than this are not sent and the scan fails (0 = no limit). Set it to the service's MAX_FILE_SIZE so oversized layers fail fast. */
             maxFileSizeMb?: number;
+            /** @description Scans fail (and with blockOnError, downloads stay blocked), and so does the scanner test, while the service's signatures are older than this many hours (0 = no limit). ClamAV publishes signatures at least daily, so 48 catches updates that stopped. */
+            maxSignatureAgeHours?: number;
             /** @description PEM certificates trusted for url (internal CAs) */
             caCertificate?: string;
         };

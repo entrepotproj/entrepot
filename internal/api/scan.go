@@ -57,7 +57,8 @@ func scannerToAPI(sc *store.Scanner) apigen.Scanner {
 	}
 	if c := cfg.ClamAV; c != nil {
 		out.Clamav = &apigen.ClamAVSettings{Url: c.URL, TimeoutSeconds: optInt(c.TimeoutSeconds), Concurrency: optInt(c.Concurrency),
-			MaxFileSizeMb: optInt(c.MaxFileSizeMB), CaCertificate: optStr(c.CACertificate)}
+			MaxFileSizeMb: optInt(c.MaxFileSizeMB), MaxSignatureAgeHours: optInt(c.MaxSignatureAgeHours),
+			CaCertificate: optStr(c.CACertificate)}
 	}
 	return out
 }
@@ -209,12 +210,15 @@ func (s *Server) scannerConfig(in apigen.ScannerInput, prev *store.Scanner) (*st
 		}
 		cs := &scan.ClamAVSettings{URL: strings.TrimRight(strings.TrimSpace(c.Url), "/"), TimeoutSeconds: deref(c.TimeoutSeconds),
 			Concurrency: deref(c.Concurrency), MaxFileSizeMB: deref(c.MaxFileSizeMb),
-			CACertificate: strings.TrimSpace(deref(c.CaCertificate))}
+			MaxSignatureAgeHours: deref(c.MaxSignatureAgeHours), CACertificate: strings.TrimSpace(deref(c.CaCertificate))}
 		if cs.Concurrency < 0 || cs.Concurrency > scan.MaxClamAVConcurrency {
 			return nil, errBad(fmt.Sprintf("clamav.concurrency must be between 0 and %d", scan.MaxClamAVConcurrency))
 		}
 		if cs.MaxFileSizeMB < 0 || cs.MaxFileSizeMB > scan.MaxClamAVFileSizeMB {
 			return nil, errBad(fmt.Sprintf("clamav.maxFileSizeMb must be between 0 and %d", scan.MaxClamAVFileSizeMB))
+		}
+		if cs.MaxSignatureAgeHours < 0 || cs.MaxSignatureAgeHours > scan.MaxClamAVSignatureAgeHours {
+			return nil, errBad(fmt.Sprintf("clamav.maxSignatureAgeHours must be between 0 and %d", scan.MaxClamAVSignatureAgeHours))
 		}
 		if cs.CACertificate != "" && !x509.NewCertPool().AppendCertsFromPEM([]byte(cs.CACertificate)) {
 			return nil, errBad("clamav.caCertificate must contain PEM certificates")

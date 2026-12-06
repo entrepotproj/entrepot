@@ -34,7 +34,13 @@ func TestClamAVReal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("check: %v", err)
 	}
-	t.Logf("%s, signatures %s", h.Version, h.Signatures)
+	t.Logf("%s, signatures %s, %s", h.Version, h.Signatures, h.Age())
+	// The signature date clamd reports is readable (maxSignatureAgeHours).
+	// clamd writes it in its time zone (CI runs it in UTC, as the chart
+	// does); allow for one ahead of UTC.
+	if age := time.Since(h.SignatureTime); h.SignatureTime.IsZero() || age < -3*time.Hour || age > 2*365*24*time.Hour {
+		t.Fatalf("signature date not read correctly from %q: %v", h.Signatures, h.SignatureTime)
+	}
 
 	// Image layers as stored: gzip-compressed tars. clamd unpacks them.
 	eicar := strings.Join([]string{`X5O!P%@AP[4\PZX54(P^)7CC)7}$`, "EICAR-STANDARD-", "ANTIVIRUS-TEST-FILE!", "$H+H*"}, "")
@@ -82,4 +88,37 @@ func realLayer(t *testing.T, files map[string]string) []byte {
 	_ = tw.Close()
 	_ = zw.Close()
 	return buf.Bytes()
+}
+
+// TestClamAVRealLimits checks, against a real service started with the Helm
+// chart's clamd options (AlertExceedsMax) and a small MAX_FILES, that an
+// archive with more files is reported as a BLOCKED finding instead of
+// clean:
+//
+//	CLAMAV_REST_URL=http://localhost:9000 CLAMAV_REST_MAX_FILES=5 \
+//	  go test -run ClamAVRealLimits -v ./internal/scan/drivers/
+func TestClamAVRealLimits(t *testing.T) {
+	url := os.Getenv("CLAMAV_REST_URL")
+	maxFiles, _ := strconv.Atoi(os.Getenv("CLAMAV_REST_MAX_FILES"))
+	if url == "" || maxFiles <= 0 {
+		t.Skip("set CLAMAV_REST_URL and CLAMAV_REST_MAX_FILES (a service with AlertExceedsMax)")
+	}
+	drivers.ResetClamAVCache()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	c := &drivers.ClamAV{URL: url}
+	files := map[string]string{}
+	for i := range 4 * maxFiles {
+		files["usr/share/doc/f"+strconv.Itoa(i)] = "file " + strconv.Itoa(i) + "\n"
+	}
+	o, err := c.Scan(ctx, drivers.Target{Kind: drivers.KindFiles, Files: []drivers.File{
+		clamFile("sha256:many.tar.gz", "layer many", realLayer(t, files)),
+	}})
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	t.Logf("files: %+v findings: %+v", o.Files, o.Findings)
+	if len(o.Findings) != 1 || !strings.HasPrefix(o.Findings[0].VulnID, drivers.ThreatBlocked+"Heuristics.Limits.Exceeded") {
+		t.Fatalf("an archive over MAX_FILES was not reported as exceeding a limit")
+	}
 }

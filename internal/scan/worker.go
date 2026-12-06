@@ -136,6 +136,7 @@ func (s *Service) process(ctx context.Context, worker string, job *store.ScanJob
 		return
 	}
 	if tg.kind == kindUnsupported {
+		scanJobs.WithLabelValues(ls.Name, ls.Type, resultUnsupported).Inc()
 		s.complete(ctx, job, owner, &store.ScanResult{Status: "unsupported",
 			Summary: summary{Target: tg.description, Error: tg.reason, Attempt: job.Attempts}.json()})
 		return
@@ -196,10 +197,12 @@ func (s *Service) process(ctx context.Context, worker string, job *store.ScanJob
 			s.release(job, owner)
 			return
 		}
+		observeScan(ls, nil, time.Since(start))
 		log.Warn("scan failed", "err", err)
 		s.fail(ctx, job, owner, tg.description, err)
 		return
 	}
+	observeScan(ls, o, time.Since(start))
 	sm.Attempt = job.Attempts
 	res := &store.ScanResult{Status: o.Status, Summary: sm.json(), Findings: toStoreFindings(o.Findings)}
 	log.Info("scan complete", "findings", len(o.Findings), "duration", time.Since(start).Round(time.Millisecond))

@@ -22,14 +22,14 @@ on demand and on the rescan schedule. Repositories opt in by selecting it.
    ```bash
    curl -H "Authorization: Bearer $ADMIN" -X POST $E/api/v1/scanners -d '{
      "name": "clamav", "type": "clamav", "rescanIntervalHours": 24,
-     "clamav": {"url": "http://clamav:9000", "maxFileSizeMb": 2000}
+     "clamav": {"url": "http://clamav:9000", "maxFileSizeMb": 2000, "maxSignatureAgeHours": 48}
    }'
    curl -H "Authorization: Bearer $ADMIN" -X POST $E/api/v1/scanners/clamav/test
    ```
 
-   The test reads the engine and signature versions (`/version`), scans a
-   harmless file (it must be clean) and the EICAR test file (it must be
-   detected, which proves the signatures are loaded).
+   The test reads the engine and signature versions (`/version`) and the
+   signatures' age, scans a harmless file (it must be clean) and the EICAR
+   test file (it must be detected, which proves the signatures are loaded).
 3. Select it in the repositories to protect, with quarantine mode:
 
    ```json
@@ -45,10 +45,32 @@ on demand and on the rescan schedule. Repositories opt in by selecting it.
 | `timeoutSeconds` | 600 | time to scan all files of a component |
 | `concurrency` | 2 | files of one component scanned at once (max 16) |
 | `maxFileSizeMb` | no limit | files larger than this are not sent and the scan fails; set it to the service's `MAX_FILE_SIZE` |
+| `maxSignatureAgeHours` | no limit | scans and the test fail while the signatures are older than this ([below](#signature-updates)); 48 is a good value |
 | `caCertificate` | none | PEM certificates to trust for an `https` `url` (internal CAs) |
 
-clamav-rest has no authentication: keep it reachable only from Entrepot (a
-NetworkPolicy, or a cluster-internal Service).
+clamav-rest has no authentication: keep it reachable only from Entrepot. The
+Helm chart's NetworkPolicy does that; otherwise use a NetworkPolicy or
+firewall rules of your own.
+
+## Signature updates
+
+freshclam, in the clamav-rest container, updates the signatures
+(`SIGNATURE_CHECKS` times a day). If it stops (no network access, a proxy or
+private mirror that changed), clamd keeps scanning with the signatures it
+has, and new threats pass. ClamAV publishes signatures at least daily, so
+set `maxSignatureAgeHours` (e.g. 48) to catch that:
+
+* While the signatures are older, scans fail without sending anything
+  (`clamav: signatures out of date: 27510 (Wed Dec 2 08:21:04 2026) is 3
+  days 0 hours old…`). They are retried, and with `blockOnError` the
+  components stay blocked until the signatures are updated.
+* The scanner test fails too, and otherwise reports the signatures' age.
+* `entrepot_scan_signatures_timestamp_seconds{scanner}` records when the
+  signatures were published, for an alert ([metrics](scanning.md#metrics)).
+
+The age is read from the date clamd reports, in its time zone. The chart
+runs it in UTC; the clamav-rest image defaults to `Europe/Zurich`, so
+elsewhere set `TZ=UTC` on it, or the age reads one or two hours low.
 
 ## What is sent
 
@@ -104,10 +126,19 @@ scan files over 2 GB, so `MAX_FILE_SIZE` can be at most `2000M`.
 * A file over the limit fails its scan, with an error that names the file.
   With `blockOnError` the component stays blocked. Set `maxFileSizeMb` to
   the service's limit so such files fail without being sent.
-* Inside an archive or layer, `MAX_SCAN_SIZE` bounds the data scanned and
-  `MAX_FILES` the number of files. Beyond them clamd stops scanning that
-  file and reports it clean, unless `AlertExceedsMax` is on (then it's a
-  `BLOCKED:Heuristics.Limits.Exceeded…` finding). The chart raises both.
+* Inside an archive or layer, `MAX_SCAN_SIZE` bounds the data scanned,
+  `MAX_FILES` the number of files and `MAX_RECURSION` the nesting, and
+  clamd's `MaxScanTime` (2 minutes by default) the time spent on one file.
+  Beyond them clamd stops scanning that file and reports it **clean**,
+  unless `AlertExceedsMax` is on: then it is a
+  `BLOCKED:Heuristics.Limits.Exceeded.<limit>` finding, which blocks the
+  component like any finding (`clamav refused many.tar.gz:
+  Heuristics.Limits.Exceeded.MaxFiles — downloads are blocked…`) and which
+  a waiver for that exact finding releases.
+* The Helm chart turns `AlertExceedsMax` on, raises the limits, and sets
+  `MaxScanTime` to 5 minutes. Running clamav-rest yourself, add
+  `AlertExceedsMax yes` to its `clamd.conf` (see [Helm chart](#helm-chart)
+  for how the chart does it).
 
 ## Helm chart
 
@@ -118,17 +149,43 @@ scanning:
     maxFileSize: 2000M     # MAX_FILE_SIZE (StreamMaxLength, MaxFileSize)
     maxScanSize: 4000M     # MAX_SCAN_SIZE
     maxFiles: 50000        # MAX_FILES
+    maxScanTime: 300000    # clamd MaxScanTime, in milliseconds (0: no limit)
+    alertExceedsMax: true  # files over a limit are BLOCKED findings, not clean
+    clamdConfig: []        # more clamd.conf lines, e.g. ["AlertEncrypted yes"]
     signatureChecks: 12    # freshclam checks per day
     persistence: {enabled: true, size: 2Gi}
+    networkPolicy:
+      enabled: true        # only Entrepot's pods may connect
+      extraFrom: []        # more NetworkPolicyPeer entries allowed to connect
 ```
 
 This runs `ajilaag/clamav-rest` as a StatefulSet with a Service on port 9000
-(see the install notes for the scanner's URL). Signatures are kept on a
-volume; an empty volume is seeded from the image, so an air-gapped cluster
-starts with the image's signatures (freshclam then can't update them; mount a
-`freshclam.conf` with a `PrivateMirror`, see clamav-rest's documentation).
-clamd needs about 1.5 GB of memory for the signatures, plus scratch space
-(`tmpSize`) to unpack large layers.
+(see the install notes for the scanner's URL).
+
+* **clamd options.** clamav-rest builds `clamd.conf` from
+  `/etc/clamav/clamd.conf` when it starts, and has no variables for
+  `AlertExceedsMax` or `MaxScanTime`. An init container copies the image's
+  `/etc/clamav` to a volume mounted over it and appends the chart's options
+  (`maxScanTime`, `alertExceedsMax`, `clamdConfig`), so the image's own
+  defaults are kept across image updates.
+* **Network policy.** A NetworkPolicy lets only this release's server and
+  scan-worker pods (and `networkPolicy.extraFrom`) connect, since
+  clamav-rest has no authentication. It needs a network plugin that enforces
+  NetworkPolicy; others ignore it.
+* **Pod security.** The pod runs as the image's `clamav` user (uid 100, gid
+  101), without privilege escalation or capabilities, with the
+  `RuntimeDefault` seccomp profile. Chart 1.5.0 omitted the numeric user, so
+  Kubernetes refused to start the container (`runAsNonRoot` can't be
+  verified for a named user).
+* **Time zone.** `TZ` is `UTC` unless `env` sets it, so signature dates (and
+  `maxSignatureAgeHours`) are exact.
+* **Signatures.** Signatures are kept on a volume; an empty volume is seeded
+  from the image, so an air-gapped cluster starts with the image's
+  signatures (freshclam then can't update them; mount a `freshclam.conf`
+  with a `PrivateMirror`, see clamav-rest's documentation, and set
+  `maxSignatureAgeHours` to notice when updates stop).
+* **Resources.** clamd needs about 1.5 GB of memory for the signatures, plus
+  scratch space (`tmpSize`) to unpack large layers.
 
 ## Throughput
 
@@ -137,4 +194,8 @@ clamd needs about 1.5 GB of memory for the signatures, plus scratch space
   rather than raising `concurrency` far, as each clamd scans with a bounded
   number of threads.
 * Keep `timeoutSeconds` below the clients' patience (see the client timeout
-  table in [scanning](scanning.md)).
+  table in [scanning](scanning.md)), and above the chart's `maxScanTime`,
+  which bounds one file: an image with several large layers needs more.
+* `entrepot_scan_duration_seconds{type="clamav"}` and
+  `entrepot_scan_files_total{source="cached"}` show how long scans take and
+  how often shared layers are reused ([metrics](scanning.md#metrics)).

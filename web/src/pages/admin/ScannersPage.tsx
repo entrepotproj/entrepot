@@ -76,11 +76,16 @@ function ClamAVHelp() {
         <List.Item>
           Detections become findings named after the signature: <Code>MALWARE:</Code>, <Code>PUA:</Code> (high),{' '}
           <Code>SUSPICIOUS:</Code> for heuristics, and <Code>BLOCKED:</Code> when a file exceeded clamd's limits (with
-          AlertExceedsMax). Waivers for all vulnerabilities (<Code>*</Code>) never cover them.
+          AlertExceedsMax, which the Helm chart turns on). Waivers for all vulnerabilities (<Code>*</Code>) never cover
+          them.
         </List.Item>
         <List.Item>
           A file larger than the service's <Code>MAX_FILE_SIZE</Code> fails the scan. Raise it (at most 2000M) for large
           image layers, and set <b>Max file size</b> to match so oversized files fail without being sent.
+        </List.Item>
+        <List.Item>
+          Set <b>Max signature age</b> (e.g. 48 hours) so scans fail while the service's signatures are out of date, for
+          example when freshclam can't reach its mirror. The test shows the signatures' age.
         </List.Item>
         <List.Item>
           Turn on <b>Block when a scan fails</b> to keep files blocked while ClamAV is unavailable, and <b>Hold downloads</b>{' '}
@@ -174,6 +179,7 @@ type Form = {
   webUrl: string;
   caCertificate: string;
   maxFileSizeMb: number | '';
+  maxSignatureAgeHours: number | '';
   testUrl: string;
   testMethod: 'GET' | 'POST';
   testStatus: number | '';
@@ -210,6 +216,7 @@ function initial(s: Scanner | null): Form {
     webUrl: s?.metadefender?.webUrl ?? '',
     caCertificate: s?.metadefender?.caCertificate ?? s?.clamav?.caCertificate ?? '',
     maxFileSizeMb: s?.clamav?.maxFileSizeMb ?? '',
+    maxSignatureAgeHours: s?.clamav?.maxSignatureAgeHours ?? '',
     testUrl: s?.webhook?.test?.url ?? '',
     testMethod: s?.webhook?.test?.method ?? 'GET',
     testStatus: s?.webhook?.test?.expectedStatus ?? '',
@@ -253,6 +260,7 @@ function toInput(f: Form): ScannerInput {
       timeoutSeconds: timeout,
       concurrency: f.concurrency === '' ? undefined : f.concurrency,
       maxFileSizeMb: f.maxFileSizeMb === '' ? undefined : f.maxFileSizeMb,
+      maxSignatureAgeHours: f.maxSignatureAgeHours === '' ? undefined : f.maxSignatureAgeHours,
       caCertificate: f.caCertificate.trim() || undefined,
     };
   } else {
@@ -470,7 +478,7 @@ function ScannerModal({ scanner, onClose }: { scanner: Scanner | null; onClose: 
           )}
           {f.type === 'clamav' && (
             <>
-              <SimpleGrid cols={{ base: 1, sm: 3 }}>
+              <SimpleGrid cols={{ base: 1, sm: 2 }}>
                 <TextInput
                   label="URL"
                   description="clamav-rest service"
@@ -497,6 +505,15 @@ function ScannerModal({ scanner, onClose }: { scanner: Scanner | null; onClose: 
                   max={4096}
                   value={f.maxFileSizeMb}
                   onChange={(v) => set('maxFileSizeMb', typeof v === 'number' ? v : '')}
+                />
+                <NumberInput
+                  label="Max signature age (hours)"
+                  description="Scans fail while the signatures are older, e.g. 48"
+                  placeholder="no limit"
+                  min={0}
+                  max={8760}
+                  value={f.maxSignatureAgeHours}
+                  onChange={(v) => set('maxSignatureAgeHours', typeof v === 'number' ? v : '')}
                 />
               </SimpleGrid>
               <Textarea

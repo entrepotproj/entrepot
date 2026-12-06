@@ -132,9 +132,22 @@ scanning:
     maxScanSize: 4000M
     maxFiles: 50000
     maxRecursion: 16
+    # Longest scan of one file or layer, in milliseconds (clamd MaxScanTime,
+    # whose own default is 120000; 0: no limit). Keep it below the scanner's
+    # timeoutSeconds (default 600), which covers all files of a component.
+    maxScanTime: 300000
+    # Report a file that exceeds one of the limits above as
+    # Heuristics.Limits.Exceeded.* (in Entrepot a BLOCKED finding, which a
+    # waiver for that finding releases) instead of answering clean after
+    # scanning it only in part.
+    alertExceedsMax: true
+    # More clamd.conf lines, for options without a value here, e.g.
+    # ["AlertEncrypted yes"].
+    clamdConfig: []
     # Signature update checks per day (1-50).
     signatureChecks: 12
     # Extra environment, e.g. PROXY_SERVER and PROXY_PORT for freshclam.
+    # TZ defaults to UTC, so signature dates (maxSignatureAgeHours) are exact.
     env: {}
     resources:
       requests: {cpu: 500m, memory: 2Gi}
@@ -147,11 +160,27 @@ scanning:
       enabled: true
       size: 2Gi
       storageClass: ""
-    # The image runs as user clamav (uid 100, gid 101).
+    # The image runs as user clamav (uid 100, gid 101). The ids are set
+    # explicitly: the image names its user, and Kubernetes can only verify
+    # runAsNonRoot for a numeric one.
     podSecurityContext:
       runAsNonRoot: true
+      runAsUser: 100
+      runAsGroup: 101
       fsGroup: 101
       fsGroupChangePolicy: OnRootMismatch
+      seccompProfile: {type: RuntimeDefault}
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities: {drop: [ALL]}
+    # clamav-rest has no authentication: only the release's Entrepot pods
+    # (server and scan workers) may connect. Needs a network plugin that
+    # enforces NetworkPolicy.
+    networkPolicy:
+      enabled: true
+      # More peers allowed to connect (NetworkPolicyPeer entries), e.g.
+      #   - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+      extraFrom: []
 
 cleanup:
   # How often cleanup policies run (0 disables the schedule).

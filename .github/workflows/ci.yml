@@ -63,24 +63,35 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      # With the Helm chart's clamd options (AlertExceedsMax, MaxScanTime),
+      # added to /etc/clamav/clamd.conf as the chart's init container does,
+      # in UTC, and small limits for the tests.
       - name: Start clamav-rest
         run: |
-          docker run -d --name clamav -p 9000:9000 -e MAX_FILE_SIZE=1M "$CLAMAV_IMAGE"
+          docker run --rm --entrypoint cat "$CLAMAV_IMAGE" /etc/clamav/clamd.conf > clamd.conf
+          printf '\n# Added by the Entrepot Helm chart\nMaxScanTime 300000\nAlertExceedsMax yes\n' >> clamd.conf
+          docker run -d --name clamav -p 9000:9000 -e TZ=UTC -e MAX_FILE_SIZE=1M -e MAX_FILES=10 \
+            -v "$PWD/clamd.conf:/etc/clamav/clamd.conf:ro" "$CLAMAV_IMAGE"
           for i in $(seq 120); do
             curl -fsS http://localhost:9000/version 2>/dev/null | grep -q Clamav && break
             sleep 2
           done
           curl -fsS http://localhost:9000/version
-      - name: The chart's fsGroup matches the image's clamav user
+          docker exec clamav grep -x 'AlertExceedsMax yes' /clamav/etc/clamd.conf
+      - name: The chart's user and group match the image's clamav user
         run: |
+          uid=$(docker run --rm --entrypoint id "$CLAMAV_IMAGE" -u)
           gid=$(docker run --rm --entrypoint id "$CLAMAV_IMAGE" -g)
           echo "clamav user: $(docker run --rm --entrypoint id "$CLAMAV_IMAGE")"
-          grep -q "fsGroup: $gid$" deploy/helm/entrepot/values.yaml || {
-            echo "::error::deploy/helm/entrepot/values.yaml scanning.clamav.podSecurityContext.fsGroup should be $gid"; exit 1; }
+          for want in "runAsUser: $uid" "runAsGroup: $gid" "fsGroup: $gid"; do
+            grep -q "^      ${want}$" deploy/helm/entrepot/values.yaml || {
+              echo "::error::deploy/helm/entrepot/values.yaml scanning.clamav.podSecurityContext should have ${want}"; exit 1; }
+          done
       - name: Driver against real ClamAV
         env:
           CLAMAV_REST_URL: http://localhost:9000
           CLAMAV_REST_MAX_FILE_SIZE: "1048576"
+          CLAMAV_REST_MAX_FILES: "10"
         run: go test -count=1 -v -run ClamAVReal ./internal/scan/drivers/
       - name: clamav-rest log
         if: failure()
@@ -131,13 +142,17 @@ jobs:
         with:
           cluster_name: entrepot
       - uses: azure/setup-helm@v4
+      # With the chart's ClamAV (MAX_FILES lowered so a small archive
+      # exceeds it); clamd loads its signatures before it is ready.
       - name: Install chart
         run: |
           kind load docker-image entrepot:ci --name entrepot
           helm install entrepot deploy/helm/entrepot \
             --set image.repository=entrepot --set image.tag=ci --set image.pullPolicy=Never \
             --set postgresql.enabled=true --set baseURL=http://localhost:8080 \
-            --set auth.bootstrapToken=ci-token --wait --timeout 5m
+            --set auth.bootstrapToken=ci-token \
+            --set scanning.clamav.enabled=true --set scanning.clamav.maxFiles=5 \
+            --set scanning.clamav.resources.requests.cpu=250m --wait --timeout 10m
       - name: Smoke test
         run: |
           kubectl port-forward svc/entrepot 8080:80 &
@@ -150,6 +165,57 @@ jobs:
           echo hello > hello.txt
           curl -fsS -H "Authorization: Bearer $T" -T hello.txt localhost:8080/repository/files/hello.txt
           test "$(curl -fsS -H "Authorization: Bearer $T" localhost:8080/repository/files/hello.txt)" = hello
+      - name: ClamAV scanning through the chart
+        env:
+          CLAMAV_IMAGE: ajilaag/clamav-rest:0.6.8
+        run: |
+          # The init container added the chart's options to clamd.conf.
+          kubectl exec entrepot-clamav-0 -c clamav -- grep -x 'AlertExceedsMax yes' /clamav/etc/clamd.conf
+          kubectl exec entrepot-clamav-0 -c clamav -- grep -x 'MaxScanTime 300000' /clamav/etc/clamd.conf
+          kubectl port-forward svc/entrepot 8081:80 &
+          for i in $(seq 1 30); do curl -fsS localhost:8081/readyz && break; sleep 2; done
+          api() { curl -fsS -H "Authorization: Bearer ci-token" -H 'Content-Type: application/json' "$@"; }
+          api -X POST localhost:8081/api/v1/scanners \
+            -d '{"name":"clamav","type":"clamav","clamav":{"url":"http://entrepot-clamav:9000"}}'
+          # Entrepot reaches it through the NetworkPolicy; EICAR is detected
+          # and the signature date is read.
+          api -X POST localhost:8081/api/v1/scanners/clamav/test | tee test.json
+          jq -e '.ok and (.message | test(" old;"))' test.json
+          api -X POST localhost:8081/api/v1/repositories -d '{"name":"scanned","format":"raw","kind":"hosted",
+            "blobStore":"default","scan":{"scanners":["clamav"],"mode":"quarantine","blockUntilScanned":true,
+            "holdSeconds":60,"blockOnError":true}}'
+          get() { curl -s -o body.txt -w '%{http_code}' -H "Authorization: Bearer ci-token" "localhost:8081/repository/scanned/$1"; }
+          put() { curl -fsS -H "Authorization: Bearer ci-token" -T "$1" "localhost:8081/repository/scanned/$1"; }
+
+          echo clean > clean.txt && put clean.txt
+          test "$(get clean.txt)" = 200
+          # EICAR, assembled so this file doesn't contain it.
+          printf '%s%s%s%s' 'X5O!P%@AP[4\PZX54(P^)7CC)7}$' 'EICAR-STANDARD-' 'ANTIVIRUS-TEST-FILE!' '$H+H*' > eicar.com
+          put eicar.com
+          code=$(get eicar.com); cat body.txt; echo
+          test "$code" = 403 && grep -q 'MALWARE:.* detected by clamav' body.txt
+          # More files than MAX_FILES: blocked (AlertExceedsMax), not clean.
+          mkdir many && for i in $(seq 20); do echo "file $i" > "many/f$i.txt"; done && tar czf many.tar.gz many
+          put many.tar.gz
+          code=$(get many.tar.gz); cat body.txt; echo
+          test "$code" = 403 && grep -q 'clamav refused many.tar.gz: Heuristics.Limits.Exceeded.MaxFiles' body.txt
+      - name: Only Entrepot's pods reach ClamAV
+        env:
+          CLAMAV_IMAGE: ajilaag/clamav-rest:0.6.8
+        run: |
+          probe() {
+            kubectl run "$1" --image="$CLAMAV_IMAGE" --restart=Never --rm -i --quiet ${2:+--labels="$2"} \
+              --command -- wget -q -T 5 -O- http://entrepot-clamav:9000/version
+          }
+          # A pod with the scan-worker labels gets through...
+          probe np-allowed app.kubernetes.io/name=entrepot,app.kubernetes.io/instance=entrepot,app.kubernetes.io/component=scan-worker
+          # ...any other pod doesn't.
+          if probe np-denied; then
+            echo "::error::a pod outside Entrepot reached clamav-rest"; exit 1
+          fi
       - name: Debug on failure
         if: failure()
-        run: kubectl get all -A; kubectl logs -l app.kubernetes.io/component=server --tail=200 --all-containers || true
+        run: |
+          kubectl get all,networkpolicy -A
+          kubectl logs -l app.kubernetes.io/component=server --tail=200 --all-containers || true
+          kubectl logs -l app.kubernetes.io/component=clamav --tail=200 --all-containers || true
