@@ -44,6 +44,17 @@ on demand and on the rescan schedule. Repositories opt in by selecting it.
 
    It combines with Trivy or Grype: `"scanners": ["trivy", "metadefender"]`.
 
+   MetaDefender can take minutes on a large Docker image. To let downloads
+   through once the faster scanners have passed them, and quarantine later if
+   MetaDefender finds something, run it in the background:
+
+   ```json
+   {"scan": {"scanners": ["clamav", "metadefender"], "backgroundScanners": ["metadefender"],
+             "mode": "quarantine", "blockUntilScanned": true, "holdSeconds": 60, "blockOnError": true}}
+   ```
+
+   See [background scanners](scanning.md#repository-policy).
+
 | Setting | Default | |
 |---|---|---|
 | `url` | required | MetaDefender Core REST API |
@@ -53,8 +64,25 @@ on demand and on the rescan schedule. Repositories opt in by selecting it.
 | `concurrency` | 4 | files of one component analysed at once (max 32) |
 | `hashLookup` | true | reuse earlier analyses (see below) |
 | `maxResultAgeHours` | 24 | oldest analysis reused |
-| `webUrl` | none | link from findings to the MetaDefender console; `{dataId}` is replaced |
+| `webUrl` | none | link to MetaDefender's report of an analysis; `{dataId}` is replaced (see [Report links](#report-links)) |
 | `caCertificate` | none | PEM certificates to trust for `url` (internal CAs) |
+
+## Report links
+
+With `webUrl` set to your MetaDefender console, Entrepot links to
+MetaDefender's report of each analysis:
+
+* each scanned file, clean or not, gets `reportUrl` in the component's scan
+  results (`GET /api/v1/components/{id}/scans`), and a **View report** link
+  on the component page;
+* findings link to the report of the file they were found in;
+* download refusals for a MetaDefender finding end with
+  `(report: <link>)`.
+
+The link is built when results are read, so setting or changing `webUrl`
+also links earlier results. For MetaDefender Core the report page is
+`https://<console>:8008/#/public/process/dataId/{dataId}`; use the address
+people's browsers reach, which may differ from `url`.
 
 ## What is sent
 
@@ -128,7 +156,8 @@ code adds detail.
 * The finding's installed version is the start of the file's sha256, and its
   title reads like `Infected: 7/9 engines`.
 * Downloads are refused with
-  `MALWARE:… detected by metadefender in <file> (<component>) — downloads are blocked; only a waiver for this exact finding releases it`.
+  `MALWARE:… detected by metadefender in <file> (<component>) — downloads are blocked; only a waiver for this exact finding releases it`,
+  followed by `(report: <link>)` when `webUrl` is set.
 * Waivers for `*` never cover these findings; a waiver for the exact ID does.
 
 ## Throughput and timeouts

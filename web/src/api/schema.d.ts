@@ -1123,6 +1123,8 @@ export interface components {
             holdSeconds?: number;
             /** @description quarantine mode: block downloads of components whose latest scan by a configured scanner failed, until a retry succeeds (failed scans are retried every scan.errorRetryInterval). Verdicts become strict: a component stays pending until every configured scanner has scanned its current content. */
             blockOnError?: boolean;
+            /** @description Scanners (a subset of scanners) that run in the background: blockUntilScanned and holdSeconds don't wait for them, and blockOnError ignores their errors. Their findings still quarantine the component once they finish, so later downloads are blocked. For slow scanners such as MetaDefender on large images. */
+            backgroundScanners?: string[];
             /** @description Apt/Yum: distribution for vulnerability matching, e.g. debian-12, ubuntu-24.04, rocky-9 */
             distro?: string;
         };
@@ -1436,7 +1438,7 @@ export interface components {
             hashLookup?: boolean;
             /** @description Age after which earlier analyses are not reused (default 24) */
             maxResultAgeHours?: number;
-            /** @description Link to results in the MetaDefender console; {dataId} is replaced */
+            /** @description Link to MetaDefender's report of an analysis, opened from findings, scanned files and block messages; {dataId} is replaced, e.g. https://metadefender.example.com:8008/#/public/process/dataId/{dataId} */
             webUrl?: string;
             /** @description PEM certificates trusted for url (internal CAs) */
             caCertificate?: string;
@@ -1567,6 +1569,8 @@ export interface components {
             result?: string;
             /** @description An earlier analysis of the same content was reused */
             cached?: boolean;
+            /** @description Link to the scanner's report of this analysis (MetaDefender with webUrl set) */
+            reportUrl?: string;
         };
         ComponentScans: {
             scanState: components["schemas"]["ScanState"];

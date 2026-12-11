@@ -50,29 +50,55 @@ func (s *Service) ForgetScanners() {
 	s.mu.Unlock()
 }
 
-// strictConfig reports the enabled scanners configured on a repository and
-// whether its verdicts are strict: with blockOnError, or when a file
-// scanner is configured, a component is pending until every configured
-// scanner has scanned its current content, and new or changed files make it
-// pending again. Other repositories keep the original rules (the first
-// completed scan decides).
-func (s *Service) strictConfig(ctx context.Context, sc *repo.ScanConfig) (configured map[string]bool, strict bool, err error) {
+// scanRoles is a repository's enabled scanners split by whether downloads
+// wait for them.
+type scanRoles struct {
+	// configured are the enabled scanners configured on the repository.
+	configured map[string]bool
+	// blocking are the configured scanners downloads wait for (not
+	// background scanners).
+	blocking map[string]bool
+	// strict: with blockOnError, a file scanner or a background scanner
+	// configured, a component is pending until every blocking scanner has
+	// scanned its current content, and new or changed files make it pending
+	// again. Other repositories keep the original rules (the first completed
+	// scan decides).
+	strict bool
+}
+
+// roles reports the scanner roles of a repository's scan settings.
+func (s *Service) roles(ctx context.Context, sc *repo.ScanConfig) (scanRoles, error) {
 	if !sc.Enabled() {
-		return nil, false, nil
+		return scanRoles{}, nil
 	}
 	all, err := s.scanners(ctx)
 	if err != nil {
-		return nil, false, err
+		return scanRoles{}, err
 	}
-	configured = map[string]bool{}
-	strict = sc.BlockOnError
+	r := scanRoles{configured: map[string]bool{}, blocking: map[string]bool{}, strict: sc.BlockOnError}
 	for _, name := range sc.Scanners {
-		if x := all[name]; x != nil && x.Enabled {
-			configured[name] = true
-			if isFileScanner(x.Type) {
-				strict = true
-			}
+		x := all[name]
+		if x == nil || !x.Enabled {
+			continue
+		}
+		r.configured[name] = true
+		if isFileScanner(x.Type) {
+			r.strict = true
+		}
+		if sc.IsBackground(name) {
+			// A background scanner that finishes first must not release
+			// content before the blocking ones have scanned it.
+			r.strict = true
+		} else {
+			r.blocking[name] = true
 		}
 	}
-	return configured, strict, nil
+	return r, nil
+}
+
+// strictConfig reports the enabled scanners configured on a repository and
+// whether its verdicts are strict (see scanRoles).
+func (s *Service) strictConfig(ctx context.Context, sc *repo.ScanConfig) (configured map[string]bool, strict bool, err error) {
+	r, err := s.roles(ctx, sc)
+	return r.configured, r.strict, err
 }

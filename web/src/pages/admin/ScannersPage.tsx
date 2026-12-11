@@ -424,10 +424,11 @@ function ScannerModal({ scanner, onClose }: { scanner: Scanner | null; onClose: 
                   onChange={(e) => set('rule', e.currentTarget.value)}
                 />
                 <TextInput
-                  label="Result link"
+                  label="Report link"
                   description={
                     <>
-                      Links findings to the console; <Code fz={11}>{'{dataId}'}</Code> is replaced
+                      Where people open MetaDefender's report (as their browser reaches the console);{' '}
+                      <Code fz={11}>{'{dataId}'}</Code> is replaced
                     </>
                   }
                   placeholder="https://metadefender.example.com:8008/#/public/process/dataId/{dataId}"

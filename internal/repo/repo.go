@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -107,8 +108,18 @@ type ScanConfig struct {
 	// also makes verdicts strict: a component stays pending until every
 	// configured scanner has scanned its current content.
 	BlockOnError bool `json:"blockOnError,omitempty"`
+	// BackgroundScanners (a subset of Scanners) run without holding
+	// downloads: BlockUntilScanned and HoldSeconds don't wait for them and
+	// BlockOnError ignores their errors. Their findings still quarantine the
+	// component once they finish.
+	BackgroundScanners []string `json:"backgroundScanners,omitempty"`
 	// Distro qualifies Apt/Yum packages for vulnerability matching (debian-12).
 	Distro string `json:"distro,omitempty"`
+}
+
+// IsBackground reports whether downloads don't wait for scanner name.
+func (c *ScanConfig) IsBackground(name string) bool {
+	return c != nil && slices.Contains(c.BackgroundScanners, name)
 }
 
 // Enabled reports whether any scanner is configured and mode is not off.

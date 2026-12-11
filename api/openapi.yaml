@@ -1495,6 +1495,13 @@ components:
             quarantine mode: block downloads of components whose latest scan by a configured scanner failed, until a
             retry succeeds (failed scans are retried every scan.errorRetryInterval). Verdicts become strict: a
             component stays pending until every configured scanner has scanned its current content.
+        backgroundScanners:
+          type: array
+          description: >-
+            Scanners (a subset of scanners) that run in the background: blockUntilScanned and holdSeconds don't wait
+            for them, and blockOnError ignores their errors. Their findings still quarantine the component once they
+            finish, so later downloads are blocked. For slow scanners such as MetaDefender on large images.
+          items: { type: string }
         distro: { type: string, description: "Apt/Yum: distribution for vulnerability matching, e.g. debian-12, ubuntu-24.04, rocky-9" }
     CleanupSettings:
       type: object
@@ -1829,7 +1836,11 @@ components:
         concurrency: { type: integer, minimum: 0, maximum: 32, description: Files analysed at once (default 4) }
         hashLookup: { type: boolean, description: Reuse earlier analyses of the same content by the same rule (default true) }
         maxResultAgeHours: { type: integer, minimum: 0, description: Age after which earlier analyses are not reused (default 24) }
-        webUrl: { type: string, description: "Link to results in the MetaDefender console; {dataId} is replaced" }
+        webUrl:
+          type: string
+          description: >-
+            Link to MetaDefender's report of an analysis, opened from findings, scanned files and block messages;
+            {dataId} is replaced, e.g. https://metadefender.example.com:8008/#/public/process/dataId/{dataId}
         caCertificate: { type: string, description: PEM certificates trusted for url (internal CAs) }
     ClamAVSettings:
       type: object
@@ -1972,6 +1983,9 @@ components:
         dataId: { type: string, description: The scanner's id of the analysis }
         result: { type: string, example: No Threat Detected }
         cached: { type: boolean, description: An earlier analysis of the same content was reused }
+        reportUrl:
+          type: string
+          description: Link to the scanner's report of this analysis (MetaDefender with webUrl set)
     ComponentScans:
       type: object
       required: [scanState, quarantined, results, jobs]

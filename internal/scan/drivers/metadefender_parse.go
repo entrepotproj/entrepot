@@ -153,7 +153,7 @@ func mdVerdict(r *mdResult, file File, webURL string) ([]Finding, error) {
 			title = firstNonEmpty(r.ScanResults.ScanAllResultA, strings.Join(r.ProcessInfo.BlockedReasons, ", "), "Blocked")
 		}
 		return Finding{VulnID: truncate(prefix+what, 200), Severity: severity, Package: label,
-			InstalledVersion: short(file.SHA256), Title: title, URL: mdLink(webURL, r.DataID)}
+			InstalledVersion: short(file.SHA256), Title: title, URL: MDReportURL(webURL, r.DataID)}
 	}
 	switch strings.ToLower(r.ProcessInfo.Result) {
 	case "blocked":
@@ -253,7 +253,7 @@ func leafFindings(bl *mdBlockedLeaves, file File, parent []Finding, webURL strin
 		inner := leafPath(firstNonEmpty(d.Path, d.DisplayName), file.Name)
 		out = append(out, Finding{VulnID: truncate(prefix+firstNonEmpty(what, "blocked"), 200), Severity: "critical",
 			Package: truncate(label+" › "+inner, 500), InstalledVersion: short(file.SHA256),
-			Title: firstNonEmpty(reason, "Blocked") + " inside the archive", URL: mdLink(webURL, firstNonEmpty(d.DataID, parent[0].URL))})
+			Title: firstNonEmpty(reason, "Blocked") + " inside the archive", URL: MDReportURL(webURL, firstNonEmpty(d.DataID, parent[0].URL))})
 	}
 	return out
 }
@@ -270,8 +270,10 @@ func leafPath(p, archive string) string {
 	return p
 }
 
-// mdLink fills {dataId} in the configured web URL template.
-func mdLink(tmpl, dataID string) string {
+// MDReportURL is the link to MetaDefender's report of analysis dataID:
+// tmpl (the scanner's webUrl) with {dataId} replaced. It is empty without a
+// template.
+func MDReportURL(tmpl, dataID string) string {
 	if tmpl == "" || dataID == "" {
 		return ""
 	}
