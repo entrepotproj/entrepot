@@ -86,6 +86,23 @@ trivy,grype,webhook,metadefender,clamav
 {{- end }}
 
 {{/*
+The default image of a scan worker that takes these types (root, types):
+the Grype or Trivy image for that scanner alone, the combined scanner image
+for both or for every type, otherwise the server image (for clamav,
+metadefender and webhook). Named after image.repository, so a mirror of the
+server image implies mirrors of the scanner images.
+*/}}
+{{- define "entrepot.scanWorkerImage" -}}
+{{- $repo := .root.Values.image.repository }}
+{{- $t := .types | default list }}
+{{- if or (not $t) (and (has "grype" $t) (has "trivy" $t)) }}{{ $repo }}-scanner
+{{- else if has "grype" $t }}{{ $repo }}-scanner-grype
+{{- else if has "trivy" $t }}{{ $repo }}-scanner-trivy
+{{- else }}{{ $repo }}
+{{- end }}
+{{- end }}
+
+{{/*
 The scanner types the enabled worker pools take, comma separated, after
 checking the pools: scanning.worker and pools are exclusive, every pool
 lists known types, and no type is in two pools.

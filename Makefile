@@ -40,6 +40,10 @@ docker:
 
 helm-lint:
 	helm lint deploy/helm/entrepot --set database.url=postgres://example
+	# A worker pool of your own, with only enabled and types set.
+	helm lint deploy/helm/entrepot --set database.url=postgres://example \
+	  --set 'blobStores[0].name=a,blobStores[0].type=s3,blobStores[0].s3.bucket=b' \
+	  --set scanning.workerPools.mine.enabled=true --set 'scanning.workerPools.mine.types={grype}'
 	for f in deploy/helm/entrepot/examples/*.yaml; do helm template t deploy/helm/entrepot -f $$f >/dev/null || exit 1; done
 
 ## dev-up: start Postgres, MinIO, Keycloak and Entrepot with docker compose

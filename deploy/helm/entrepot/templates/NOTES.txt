@@ -59,7 +59,8 @@ Scans run in the {{ include "entrepot.fullname" . }}-scan-worker Deployment ({{ 
 Scan worker pools:
 {{- range $name, $p := .Values.scanning.workerPools }}
 {{- if and $p $p.enabled }}
-  - {{ include "entrepot.fullname" $ }}-scan-worker-{{ $name }}: {{ join ", " $p.types }} ({{ $p.replicaCount }} replica(s), {{ $p.image.repository }}:{{ $p.image.tag | default $.Chart.AppVersion }})
+{{- $image := $p.image | default dict }}
+  - {{ include "entrepot.fullname" $ }}-scan-worker-{{ $name }}: {{ join ", " $p.types }} ({{ hasKey $p "replicaCount" | ternary $p.replicaCount 1 }} replica(s), {{ $image.repository | default (include "entrepot.scanWorkerImage" (dict "root" $ "types" $p.types)) }}:{{ $image.tag | default $.Chart.AppVersion }})
 {{- end }}
 {{- end }}
 {{- $server := include "entrepot.serverScannerTypes" . | splitList "," | compact }}
