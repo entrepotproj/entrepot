@@ -3,11 +3,14 @@ A scan-worker Deployment: the single worker (scanning.worker, every scanner
 type) or a worker pool (scanning.workerPools.<pool>, its types only).
 Arguments: root (the chart context), name, component, pool (optional),
 types (optional; empty: every type) and w (replicaCount, workers, image,
-resources, cache).
+resources, cache; each optional, so a pool of your own can set only enabled
+and types).
 */}}
 {{- define "entrepot.scanWorker" -}}
 {{- $ := .root }}
 {{- $w := .w }}
+{{- $image := $w.image | default dict }}
+{{- $cache := $w.cache | default dict }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -19,7 +22,7 @@ metadata:
     entrepot.io/scan-pool: {{ . }}
     {{- end }}
 spec:
-  replicas: {{ $w.replicaCount }}
+  replicas: {{ hasKey $w "replicaCount" | ternary $w.replicaCount 1 }}
   selector:
     matchLabels:
       {{- include "entrepot.selectorLabels" $ | nindent 6 }}
@@ -47,7 +50,7 @@ spec:
         {{- toYaml $.Values.podSecurityContext | nindent 8 }}
       containers:
         - name: scan-worker
-          image: "{{ $w.image.repository }}:{{ $w.image.tag | default $.Chart.AppVersion }}"
+          image: "{{ $image.repository | default (include "entrepot.scanWorkerImage" (dict "root" $ "types" .types)) }}:{{ $image.tag | default $.Chart.AppVersion }}"
           imagePullPolicy: {{ $.Values.image.pullPolicy }}
           args: ["scan-worker", "-config", "/etc/entrepot/config.yaml", "-health-addr", ":8081"]
           securityContext:
@@ -55,7 +58,7 @@ spec:
           env:
             {{- include "entrepot.env" $ | nindent 12 }}
             - name: ENTREPOT_SCAN_WORKERS
-              value: {{ $w.workers | quote }}
+              value: {{ $w.workers | default 2 | quote }}
             {{- with .types }}
             - name: ENTREPOT_SCAN_SCANNERTYPES
               value: {{ join "," . | quote }}
@@ -74,8 +77,10 @@ spec:
           readinessProbe:
             httpGet: {path: /readyz, port: metrics}
             periodSeconds: 10
+          {{- with $w.resources }}
           resources:
-            {{- toYaml $w.resources | nindent 12 }}
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           volumeMounts:
             {{- include "entrepot.volumeMounts" $ | nindent 12 }}
             - name: scanner-cache
@@ -83,17 +88,17 @@ spec:
       volumes:
         {{- include "entrepot.volumes" $ | nindent 8 }}
         - name: scanner-cache
-          {{- if $w.cache.size }}
+          {{- if $cache.size }}
           ephemeral:
             volumeClaimTemplate:
               spec:
                 accessModes: [ReadWriteOnce]
-                {{- with $w.cache.storageClass }}
+                {{- with $cache.storageClass }}
                 storageClassName: {{ . }}
                 {{- end }}
                 resources:
                   requests:
-                    storage: {{ $w.cache.size }}
+                    storage: {{ $cache.size }}
           {{- else }}
           emptyDir: {}
           {{- end }}

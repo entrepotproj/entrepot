@@ -111,7 +111,11 @@ scanning:
   # image with only what they need. Each scanner is then scaled, upgraded
   # and rolled back on its own: set a pool's image.tag to pin or upgrade
   # it. Each scanner type may be in one enabled pool; types no pool takes
-  # run in the server pods. More pools can be added under other names.
+  # run in the server pods. More pools can be added under other names; only
+  # enabled and types are required. The image then follows the types:
+  # <image.repository>-scanner-grype or -scanner-trivy for one of those,
+  # -scanner for both, otherwise the server image; 1 replica, 2 workers, no
+  # resources and an emptyDir cache.
   workerPools:
     grype:
       enabled: false
