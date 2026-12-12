@@ -97,6 +97,31 @@ jobs:
         if: failure()
         run: docker logs clamav 2>&1 | tail -100
 
+  scanners:
+    name: Grype and Trivy (real binaries)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: docker/setup-buildx-action@v3
+      # The binaries the scanner image ships: the Dockerfile's tools stage,
+      # at its pinned, checksum-verified versions.
+      - name: Scanner binaries from the Dockerfile
+        run: |
+          docker buildx build --target tools --output type=local,dest=tools .
+          tools/usr/local/bin/grype version
+          tools/usr/local/bin/trivy --version
+      # Each scans a package SBOM, an OS package SBOM with a distro and an
+      # OCI image layout, with freshly downloaded vulnerability databases.
+      - name: Drivers against real Grype and Trivy
+        env:
+          GRYPE_BINARY: ${{ github.workspace }}/tools/usr/local/bin/grype
+          TRIVY_BINARY: ${{ github.workspace }}/tools/usr/local/bin/trivy
+        run: go test -count=1 -v -run 'GrypeReal|TrivyReal' ./internal/scan/drivers/
+
   helm:
     runs-on: ubuntu-latest
     steps:
