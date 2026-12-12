@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -538,25 +539,39 @@ type QuarantineStatus struct {
 	ScanState   string
 	Quarantined bool
 	ScannedAt   *time.Time
+	// Released: an administrator released the component (for its current
+	// content, not expired); scanning does not block its downloads.
+	Released bool
+}
+
+// quarantineCols selects a QuarantineStatus from components c.
+const quarantineCols = `c.id, c.name, c.version, c.scan_state, c.quarantined, c.scanned_at,
+	EXISTS (SELECT 1 FROM component_releases rel WHERE rel.component_id = c.id AND ` + releaseActive + `)`
+
+// releaseActive is true when release rel of component c applies.
+const releaseActive = `rel.content_rev = c.content_rev AND (rel.expires_at IS NULL OR rel.expires_at > now())`
+
+func scanQuarantine(row interface{ Scan(...any) error }) (*QuarantineStatus, error) {
+	var q QuarantineStatus
+	err := row.Scan(&q.ComponentID, &q.Name, &q.Version, &q.ScanState, &q.Quarantined, &q.ScannedAt, &q.Released)
+	return &q, err
 }
 
 // ComponentQuarantine reads the verdict of one component.
 func (s *Store) ComponentQuarantine(ctx context.Context, componentID string) (*QuarantineStatus, error) {
-	var q QuarantineStatus
-	err := s.pool.QueryRow(ctx, `SELECT id, name, version, scan_state, quarantined, scanned_at FROM components WHERE id=$1`,
-		componentID).Scan(&q.ComponentID, &q.Name, &q.Version, &q.ScanState, &q.Quarantined, &q.ScannedAt)
-	return &q, mapErr(err, "component "+componentID)
+	q, err := scanQuarantine(s.pool.QueryRow(ctx, `SELECT `+quarantineCols+` FROM components c WHERE c.id=$1`, componentID))
+	return q, mapErr(err, "component "+componentID)
 }
 
 // ManifestQuarantine returns the verdicts of components whose Docker tags
 // (under tagPrefix) point at digest, plus quarantined components of image
 // whose latest scan covered digest (platform manifests of an index).
 func (s *Store) ManifestQuarantine(ctx context.Context, repoID, image, tagPrefix, digest string) ([]*QuarantineStatus, error) {
-	rows, err := s.pool.Query(ctx, `SELECT c.id, c.name, c.version, c.scan_state, c.quarantined, c.scanned_at
+	rows, err := s.pool.Query(ctx, `SELECT `+quarantineCols+`
 		FROM assets t JOIN components c ON c.id = t.component_id
 		WHERE t.repository_id=$1 AND t.path LIKE $2 AND t.digest=$3
 		UNION
-		SELECT c.id, c.name, c.version, c.scan_state, c.quarantined, c.scanned_at FROM components c
+		SELECT `+quarantineCols+` FROM components c
 		WHERE c.repository_id=$1 AND c.name=$4 AND c.quarantined AND EXISTS (
 			SELECT 1 FROM scan_results r WHERE r.component_id=c.id AND r.summary->'digests' ? $3)
 		LIMIT 50`, repoID, likePrefix(tagPrefix), digest, image)
@@ -566,11 +581,11 @@ func (s *Store) ManifestQuarantine(ctx context.Context, repoID, image, tagPrefix
 	defer rows.Close()
 	var out []*QuarantineStatus
 	for rows.Next() {
-		var q QuarantineStatus
-		if err := rows.Scan(&q.ComponentID, &q.Name, &q.Version, &q.ScanState, &q.Quarantined, &q.ScannedAt); err != nil {
+		q, err := scanQuarantine(rows)
+		if err != nil {
 			return nil, err
 		}
-		out = append(out, &q)
+		out = append(out, q)
 	}
 	return out, rows.Err()
 }
@@ -716,6 +731,99 @@ func (s *Store) ComponentsWithFindings(ctx context.Context, vulnIDs []string, li
 			return nil, err
 		}
 		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// ---- component releases -----------------------------------------------------
+
+// ComponentRelease is an administrator's release of one component: while it
+// applies (Active), scanning does not block the component's downloads.
+type ComponentRelease struct {
+	ComponentID string
+	Repository  string
+	Format      string
+	Name        string
+	Version     string
+	Reason      string
+	ExpiresAt   *time.Time
+	CreatedBy   string
+	CreatedAt   time.Time
+	// ContentChanged: the component's content changed since the release
+	// (it covered the earlier content only).
+	ContentChanged bool
+	// Active: the release applies (same content, not expired).
+	Active bool
+}
+
+const releaseSelect = `SELECT rel.component_id, r.name, r.format, c.name, c.version, rel.reason, rel.expires_at,
+	rel.created_by, rel.created_at, rel.content_rev <> c.content_rev, ` + releaseActive + `
+	FROM component_releases rel JOIN components c ON c.id = rel.component_id JOIN repositories r ON r.id = c.repository_id`
+
+func scanRelease(row interface{ Scan(...any) error }) (*ComponentRelease, error) {
+	var x ComponentRelease
+	err := row.Scan(&x.ComponentID, &x.Repository, &x.Format, &x.Name, &x.Version, &x.Reason, &x.ExpiresAt,
+		&x.CreatedBy, &x.CreatedAt, &x.ContentChanged, &x.Active)
+	return &x, err
+}
+
+// ReleaseComponent releases a component's current content (replacing an
+// earlier release) and notifies ChannelScanVerdict, so downloads held for
+// its verdict, in any process, decide again.
+func (s *Store) ReleaseComponent(ctx context.Context, componentID, reason string, expiresAt *time.Time, by string) (*ComponentRelease, error) {
+	tag, err := s.pool.Exec(ctx, `WITH u AS (
+			INSERT INTO component_releases (component_id, content_rev, reason, expires_at, created_by)
+			SELECT id, content_rev, $2, $3, $4 FROM components WHERE id=$1
+			ON CONFLICT (component_id) DO UPDATE SET content_rev=EXCLUDED.content_rev, reason=EXCLUDED.reason,
+				expires_at=EXCLUDED.expires_at, created_by=EXCLUDED.created_by, created_at=now()
+			RETURNING component_id)
+		SELECT pg_notify('`+ChannelScanVerdict+`', component_id::text) FROM u`,
+		componentID, reason, expiresAt, by)
+	if err != nil {
+		return nil, mapErr(err, "release component "+componentID)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, fmt.Errorf("component %s: %w", componentID, ErrNotFound)
+	}
+	return s.GetComponentRelease(ctx, componentID)
+}
+
+// GetComponentRelease returns a component's release, active or not.
+func (s *Store) GetComponentRelease(ctx context.Context, componentID string) (*ComponentRelease, error) {
+	x, err := scanRelease(s.pool.QueryRow(ctx, releaseSelect+` WHERE rel.component_id=$1`, componentID))
+	return x, mapErr(err, "release of component "+componentID)
+}
+
+// RevokeComponentRelease deletes a component's release and returns it.
+func (s *Store) RevokeComponentRelease(ctx context.Context, componentID string) (*ComponentRelease, error) {
+	x, err := s.GetComponentRelease(ctx, componentID)
+	if err != nil {
+		return nil, err
+	}
+	tag, err := s.pool.Exec(ctx, `DELETE FROM component_releases WHERE component_id=$1`, componentID)
+	if err != nil {
+		return nil, mapErr(err, "revoke release of component "+componentID)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, fmt.Errorf("release of component %s: %w", componentID, ErrNotFound)
+	}
+	return x, nil
+}
+
+// ListComponentReleases lists releases, newest first (at most limit).
+func (s *Store) ListComponentReleases(ctx context.Context, limit int) ([]*ComponentRelease, error) {
+	rows, err := s.pool.Query(ctx, releaseSelect+` ORDER BY rel.created_at DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, mapErr(err, "list component releases")
+	}
+	defer rows.Close()
+	out := []*ComponentRelease{}
+	for rows.Next() {
+		x, err := scanRelease(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, x)
 	}
 	return out, rows.Err()
 }

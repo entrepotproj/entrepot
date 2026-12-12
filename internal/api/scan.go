@@ -554,6 +554,10 @@ func (s *Server) GetComponentScans(w http.ResponseWriter, r *http.Request, id st
 	if v.Reason != "" {
 		out.QuarantineReason = &v.Reason
 	}
+	if out.Release, err = s.componentRelease(r, c.ID); err != nil {
+		s.writeErr(w, err)
+		return
+	}
 	webURLs := map[string]string{}
 	byScanner := map[string][]scan.Finding{}
 	for _, f := range v.Findings {

@@ -38,7 +38,8 @@ behind single sign-on.
   webhook, and malware scanning of every file and Docker layer with
   MetaDefender Core or ClamAV. Scans run on upload, proxy fetch, on demand or
   on a schedule.
-  Repositories can warn or **quarantine**, with waivers, and results are
+  Repositories can warn or **quarantine**, with waivers and audited
+  per-component releases by administrators, and results are
   posted back to GitLab as commit statuses and MR notes.
 * **Hygiene**: cleanup policies, routing rules, and groups that prefer hosted
   packages to defeat dependency confusion. Secrets are encrypted at rest.

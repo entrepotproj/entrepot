@@ -885,6 +885,56 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ComponentScans" }
         default: { $ref: "#/components/responses/Error" }
+  /components/{id}/release:
+    parameters:
+      - { $ref: "#/components/parameters/ID" }
+    put:
+      tags: [scanning]
+      operationId: releaseComponent
+      summary: Release a component (admin)
+      description: |
+        Scanning stops blocking downloads of this component, whatever its
+        scan state (quarantined, failed, pending or not scanned yet), until
+        the release expires or the component's content changes. Scans still
+        run and their results are recorded. Replaces an earlier release of
+        the component. Requires an administrator; audited.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ComponentReleaseInput" }
+      responses:
+        "200":
+          description: Released
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ComponentRelease" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [scanning]
+      operationId: revokeComponentRelease
+      summary: Revoke a component's release (admin)
+      description: Downloads of the component are gated by scanning again. Requires an administrator; audited.
+      responses:
+        "204": { description: Revoked }
+        default: { $ref: "#/components/responses/Error" }
+  /component-releases:
+    get:
+      tags: [scanning]
+      operationId: listComponentReleases
+      summary: Released components, newest first (admin)
+      description: Includes releases that no longer apply (expired, or the content changed) until they are revoked or replaced.
+      parameters:
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ComponentRelease" }
+        default: { $ref: "#/components/responses/Error" }
   /scan-jobs:
     get:
       tags: [scanning]
@@ -2002,6 +2052,29 @@ components:
           type: array
           description: Recent jobs
           items: { $ref: "#/components/schemas/ScanJob" }
+        release: { $ref: "#/components/schemas/ComponentRelease" }
+    ComponentReleaseInput:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, description: Why the component is released (recorded and shown with the release) }
+        expiresAt: { type: string, format: date-time, description: When the release stops applying (in the future); none for no expiry }
+    ComponentRelease:
+      type: object
+      description: An administrator's release of a component. While active, scanning does not block its downloads.
+      required: [componentId, repository, format, name, version, reason, createdBy, createdAt, contentChanged, active]
+      properties:
+        componentId: { type: string }
+        repository: { type: string }
+        format: { type: string }
+        name: { type: string }
+        version: { type: string }
+        reason: { type: string }
+        expiresAt: { type: string, format: date-time }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        contentChanged: { type: boolean, description: "The component's content changed since the release, which covered the earlier content only" }
+        active: { type: boolean, description: "The release applies (same content, not expired)" }
     ScanCallback:
       type: object
       properties:

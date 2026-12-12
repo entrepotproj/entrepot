@@ -111,7 +111,7 @@ platforms already cached, or linux/amd64). Config blobs are not sent.
 | size limit (`413`), `ERROR`, clamd unreachable, unexpected answers | scan error (retried; blocked with `blockOnError`) |
 
 * Downloads are refused with
-  `MALWARE:Win.Test.EICAR_HDB-1 detected by clamav in layer sha256:… (team/app:v1) — downloads are blocked; only a waiver for this exact finding releases it`.
+  `MALWARE:Win.Test.EICAR_HDB-1 detected by clamav in layer sha256:… (team/app:v1) — downloads are blocked until an administrator waives this exact finding or releases the component`.
 * The finding's installed version is the start of the file's sha256.
 * Waivers for `*` never cover these findings; a waiver for the exact ID does.
 * `/scans` lists each file scanned, its result (`OK` or the signature), and

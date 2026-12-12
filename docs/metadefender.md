@@ -156,7 +156,7 @@ code adds detail.
 * The finding's installed version is the start of the file's sha256, and its
   title reads like `Infected: 7/9 engines`.
 * Downloads are refused with
-  `MALWARE:… detected by metadefender in <file> (<component>) — downloads are blocked; only a waiver for this exact finding releases it`,
+  `MALWARE:… detected by metadefender in <file> (<component>) — downloads are blocked until an administrator waives this exact finding or releases the component`,
   followed by `(report: <link>)` when `webUrl` is set.
 * Waivers for `*` never cover these findings; a waiver for the exact ID does.
 

@@ -223,6 +223,43 @@ curl -H "Authorization: Bearer $ADMIN" -X POST $E/api/v1/waivers -d '{
 }'
 ```
 
+## Releasing a component
+
+An administrator can release one component (a package version, a Docker
+tag or a raw file) so that scanning doesn't block its downloads, whatever
+its scan state: quarantined, failed (`blockOnError`), or not scanned yet
+(`blockUntilScanned`). Use it for an exception that a waiver doesn't fit: a
+scanner outage, an urgent hotfix that can't wait for a slow scan, or a
+false positive you don't want to waive everywhere.
+
+* A reason is required; an expiry is optional. Releasing again replaces the
+  release.
+* A release covers the content it was made for. If the content changes (a
+  raw file is replaced, a tag is pushed again, a file is added to a version,
+  or a Docker platform that wasn't scanned is pulled), it no longer applies
+  and the component is gated as usual. So is an expired release.
+* Scans still run and findings are still recorded: the component keeps its
+  state (for example quarantined), and its page shows the release. GitLab
+  commit statuses and notes still report the scan result.
+* It takes effect at once. Downloads held for the component (`holdSeconds`)
+  are answered straight away.
+* A Docker manifest pulled by digest is allowed only when every tag
+  pointing at it is released (or not blocked).
+* Releases and revocations are audited (`component.release`,
+  `component.release.revoke`).
+
+In the UI, an administrator uses **Release…** in the component's scan panel;
+**Admin → Waivers** lists every release, including those that no longer
+apply, until they are revoked.
+
+```bash
+curl -H "Authorization: Bearer $ADMIN" -X PUT $E/api/v1/components/$ID/release -d '{
+  "reason": "False positive confirmed by the vendor (SEC-123)", "expiresAt": "2027-01-31T00:00:00Z"
+}'
+curl -H "Authorization: Bearer $ADMIN" -X DELETE $E/api/v1/components/$ID/release   # revoke
+curl -H "Authorization: Bearer $ADMIN" $E/api/v1/component-releases                  # list
+```
+
 ## On-demand scans and results
 
 ```bash

@@ -963,12 +963,42 @@ type ComponentDetail struct {
 	Component Component `json:"component"`
 }
 
+// ComponentRelease An administrator's release of a component. While active, scanning does not block its downloads.
+type ComponentRelease struct {
+	// Active The release applies (same content, not expired)
+	Active      bool   `json:"active"`
+	ComponentId string `json:"componentId"`
+
+	// ContentChanged The component's content changed since the release, which covered the earlier content only
+	ContentChanged bool       `json:"contentChanged"`
+	CreatedAt      time.Time  `json:"createdAt"`
+	CreatedBy      string     `json:"createdBy"`
+	ExpiresAt      *time.Time `json:"expiresAt,omitempty"`
+	Format         string     `json:"format"`
+	Name           string     `json:"name"`
+	Reason         string     `json:"reason"`
+	Repository     string     `json:"repository"`
+	Version        string     `json:"version"`
+}
+
+// ComponentReleaseInput defines model for ComponentReleaseInput.
+type ComponentReleaseInput struct {
+	// ExpiresAt When the release stops applying (in the future); none for no expiry
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+
+	// Reason Why the component is released (recorded and shown with the release)
+	Reason string `json:"reason"`
+}
+
 // ComponentScans defines model for ComponentScans.
 type ComponentScans struct {
 	// Jobs Recent jobs
 	Jobs             []ScanJob `json:"jobs"`
 	QuarantineReason *string   `json:"quarantineReason,omitempty"`
 	Quarantined      bool      `json:"quarantined"`
+
+	// Release An administrator's release of a component. While active, scanning does not block its downloads.
+	Release *ComponentRelease `json:"release,omitempty"`
 
 	// Results Latest result per scanner
 	Results   []ScanResult `json:"results"`
@@ -1796,6 +1826,11 @@ type PreviewCleanupPolicyParams struct {
 	Repository string `form:"repository" json:"repository"`
 }
 
+// ListComponentReleasesParams defines parameters for ListComponentReleases.
+type ListComponentReleasesParams struct {
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // GetMetricsOverviewParams defines parameters for GetMetricsOverview.
 type GetMetricsOverviewParams struct {
 	// Range Time window (default 24h)
@@ -1921,6 +1956,9 @@ type CreateCleanupPolicyJSONRequestBody = CleanupPolicyInput
 
 // UpdateCleanupPolicyJSONRequestBody defines body for UpdateCleanupPolicy for application/json ContentType.
 type UpdateCleanupPolicyJSONRequestBody = CleanupPolicyInput
+
+// ReleaseComponentJSONRequestBody defines body for ReleaseComponent for application/json ContentType.
+type ReleaseComponentJSONRequestBody = ComponentReleaseInput
 
 // ScanComponentJSONRequestBody defines body for ScanComponent for application/json ContentType.
 type ScanComponentJSONRequestBody = ScanRequest
@@ -2144,6 +2182,13 @@ type ClientInterface interface {
 	// Corresponds with POST /cleanup-policies/{name}/preview (the `PreviewCleanupPolicy` operationId).
 	PreviewCleanupPolicy(ctx context.Context, name Name, params *PreviewCleanupPolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListComponentReleases Released components, newest first (admin)
+	//
+	// Includes releases that no longer apply (expired, or the content changed) until they are revoked or replaced.
+	//
+	// Corresponds with GET /component-releases (the `ListComponentReleases` operationId).
+	ListComponentReleases(ctx context.Context, params *ListComponentReleasesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// DeleteComponent performs a DELETE /components/{id} (the `DeleteComponent` operationId) request.
 	//
 	// Deletes the component and all of its assets.
@@ -2151,6 +2196,39 @@ type ClientInterface interface {
 
 	// GetComponent performs a GET /components/{id} (the `GetComponent` operationId) request.
 	GetComponent(ctx context.Context, id ID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RevokeComponentRelease Revoke a component's release (admin)
+	//
+	// Downloads of the component are gated by scanning again. Requires an administrator; audited.
+	//
+	// Corresponds with DELETE /components/{id}/release (the `RevokeComponentRelease` operationId).
+	RevokeComponentRelease(ctx context.Context, id ID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReleaseComponentWithBody Release a component (admin)
+	//
+	// Scanning stops blocking downloads of this component, whatever its
+	// scan state (quarantined, failed, pending or not scanned yet), until
+	// the release expires or the component's content changes. Scans still
+	// run and their results are recorded. Replaces an earlier release of
+	// the component. Requires an administrator; audited.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /components/{id}/release (the `ReleaseComponent` operationId).
+	ReleaseComponentWithBody(ctx context.Context, id ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReleaseComponent Release a component (admin)
+	//
+	// Scanning stops blocking downloads of this component, whatever its
+	// scan state (quarantined, failed, pending or not scanned yet), until
+	// the release expires or the component's content changes. Scans still
+	// run and their results are recorded. Replaces an earlier release of
+	// the component. Requires an administrator; audited.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /components/{id}/release (the `ReleaseComponent` operationId).
+	ReleaseComponent(ctx context.Context, id ID, body ReleaseComponentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ScanComponentWithBody Queue scans of a component now
 	//
@@ -2826,6 +2904,23 @@ func (c *Client) PreviewCleanupPolicy(ctx context.Context, name Name, params *Pr
 	return c.Client.Do(req)
 }
 
+// ListComponentReleases Released components, newest first (admin)
+//
+// Includes releases that no longer apply (expired, or the content changed) until they are revoked or replaced.
+//
+// Corresponds with GET /component-releases (the `ListComponentReleases` operationId).
+func (c *Client) ListComponentReleases(ctx context.Context, params *ListComponentReleasesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListComponentReleasesRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // DeleteComponent performs a DELETE /components/{id} (the `DeleteComponent` operationId) request.
 //
 // Deletes the component and all of its assets.
@@ -2844,6 +2939,69 @@ func (c *Client) DeleteComponent(ctx context.Context, id ID, reqEditors ...Reque
 // GetComponent performs a GET /components/{id} (the `GetComponent` operationId) request.
 func (c *Client) GetComponent(ctx context.Context, id ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetComponentRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RevokeComponentRelease Revoke a component's release (admin)
+//
+// Downloads of the component are gated by scanning again. Requires an administrator; audited.
+//
+// Corresponds with DELETE /components/{id}/release (the `RevokeComponentRelease` operationId).
+func (c *Client) RevokeComponentRelease(ctx context.Context, id ID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokeComponentReleaseRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReleaseComponentWithBody Release a component (admin)
+//
+// Scanning stops blocking downloads of this component, whatever its
+// scan state (quarantined, failed, pending or not scanned yet), until
+// the release expires or the component's content changes. Scans still
+// run and their results are recorded. Replaces an earlier release of
+// the component. Requires an administrator; audited.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /components/{id}/release (the `ReleaseComponent` operationId).
+func (c *Client) ReleaseComponentWithBody(ctx context.Context, id ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReleaseComponentRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReleaseComponent Release a component (admin)
+//
+// Scanning stops blocking downloads of this component, whatever its
+// scan state (quarantined, failed, pending or not scanned yet), until
+// the release expires or the component's content changes. Scans still
+// run and their results are recorded. Replaces an earlier release of
+// the component. Requires an administrator; audited.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /components/{id}/release (the `ReleaseComponent` operationId).
+func (c *Client) ReleaseComponent(ctx context.Context, id ID, body ReleaseComponentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReleaseComponentRequest(c.Server, id, body)
 	if err != nil {
 		return nil, err
 	}
@@ -4913,6 +5071,60 @@ func NewPreviewCleanupPolicyRequest(server string, name Name, params *PreviewCle
 	return req, nil
 }
 
+// NewListComponentReleasesRequest constructs an http.Request for the ListComponentReleases method
+func NewListComponentReleasesRequest(server string, params *ListComponentReleasesParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/component-releases")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewDeleteComponentRequest constructs an http.Request for the DeleteComponent method
 func NewDeleteComponentRequest(server string, id ID) (*http.Request, error) {
 	var err error
@@ -4977,6 +5189,87 @@ func NewGetComponentRequest(server string, id ID) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewRevokeComponentReleaseRequest constructs an http.Request for the RevokeComponentRelease method
+func NewRevokeComponentReleaseRequest(server string, id ID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/components/%s/release", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewReleaseComponentRequest calls the generic ReleaseComponent builder with application/json body
+func NewReleaseComponentRequest(server string, id ID, body ReleaseComponentJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewReleaseComponentRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewReleaseComponentRequestWithBody constructs an http.Request for the ReleaseComponent method, with any body, and a specified content type
+func NewReleaseComponentRequestWithBody(server string, id ID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/components/%s/release", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -7945,6 +8238,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /cleanup-policies/{name}/preview (the `PreviewCleanupPolicy` operationId).
 	PreviewCleanupPolicyWithResponse(ctx context.Context, name Name, params *PreviewCleanupPolicyParams, reqEditors ...RequestEditorFn) (*PreviewCleanupPolicyResponse, error)
 
+	// ListComponentReleasesWithResponse Released components, newest first (admin)
+	//
+	// Includes releases that no longer apply (expired, or the content changed) until they are revoked or replaced.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /component-releases (the `ListComponentReleases` operationId).
+	ListComponentReleasesWithResponse(ctx context.Context, params *ListComponentReleasesParams, reqEditors ...RequestEditorFn) (*ListComponentReleasesResponse, error)
+
 	// DeleteComponentWithResponse performs a DELETE /components/{id} (the `DeleteComponent` operationId) request.
 	//
 	// Deletes the component and all of its assets.
@@ -7956,6 +8258,41 @@ type ClientWithResponsesInterface interface {
 	//
 	// Returns a wrapper object for the known response body format(s).
 	GetComponentWithResponse(ctx context.Context, id ID, reqEditors ...RequestEditorFn) (*GetComponentResponse, error)
+
+	// RevokeComponentReleaseWithResponse Revoke a component's release (admin)
+	//
+	// Downloads of the component are gated by scanning again. Requires an administrator; audited.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /components/{id}/release (the `RevokeComponentRelease` operationId).
+	RevokeComponentReleaseWithResponse(ctx context.Context, id ID, reqEditors ...RequestEditorFn) (*RevokeComponentReleaseResponse, error)
+
+	// ReleaseComponentWithBodyWithResponse Release a component (admin)
+	//
+	// Scanning stops blocking downloads of this component, whatever its
+	// scan state (quarantined, failed, pending or not scanned yet), until
+	// the release expires or the component's content changes. Scans still
+	// run and their results are recorded. Replaces an earlier release of
+	// the component. Requires an administrator; audited.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /components/{id}/release (the `ReleaseComponent` operationId).
+	ReleaseComponentWithBodyWithResponse(ctx context.Context, id ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReleaseComponentResponse, error)
+
+	// ReleaseComponentWithResponse Release a component (admin)
+	//
+	// Scanning stops blocking downloads of this component, whatever its
+	// scan state (quarantined, failed, pending or not scanned yet), until
+	// the release expires or the component's content changes. Scans still
+	// run and their results are recorded. Replaces an earlier release of
+	// the component. Requires an administrator; audited.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /components/{id}/release (the `ReleaseComponent` operationId).
+	ReleaseComponentWithResponse(ctx context.Context, id ID, body ReleaseComponentJSONRequestBody, reqEditors ...RequestEditorFn) (*ReleaseComponentResponse, error)
 
 	// ScanComponentWithBodyWithResponse Queue scans of a component now
 	//
@@ -9210,6 +9547,54 @@ func (r PreviewCleanupPolicyResponse) ContentType() string {
 	return ""
 }
 
+type ListComponentReleasesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *[]ComponentRelease
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListComponentReleasesResponse) GetJSON200() *[]ComponentRelease {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListComponentReleasesResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListComponentReleasesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListComponentReleasesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListComponentReleasesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListComponentReleasesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type DeleteComponentResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -9293,6 +9678,95 @@ func (r GetComponentResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetComponentResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RevokeComponentReleaseResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RevokeComponentReleaseResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RevokeComponentReleaseResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RevokeComponentReleaseResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RevokeComponentReleaseResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RevokeComponentReleaseResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ReleaseComponentResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ComponentRelease
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ReleaseComponentResponse) GetJSON200() *ComponentRelease {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ReleaseComponentResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ReleaseComponentResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ReleaseComponentResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ReleaseComponentResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ReleaseComponentResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -12610,6 +13084,21 @@ func (c *ClientWithResponses) PreviewCleanupPolicyWithResponse(ctx context.Conte
 	return ParsePreviewCleanupPolicyResponse(rsp)
 }
 
+// ListComponentReleasesWithResponse Released components, newest first (admin)
+//
+// Includes releases that no longer apply (expired, or the content changed) until they are revoked or replaced.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /component-releases (the `ListComponentReleases` operationId).
+func (c *ClientWithResponses) ListComponentReleasesWithResponse(ctx context.Context, params *ListComponentReleasesParams, reqEditors ...RequestEditorFn) (*ListComponentReleasesResponse, error) {
+	rsp, err := c.ListComponentReleases(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListComponentReleasesResponse(rsp)
+}
+
 // DeleteComponentWithResponse performs a DELETE /components/{id} (the `DeleteComponent` operationId) request.
 //
 // Deletes the component and all of its assets.
@@ -12632,6 +13121,59 @@ func (c *ClientWithResponses) GetComponentWithResponse(ctx context.Context, id I
 		return nil, err
 	}
 	return ParseGetComponentResponse(rsp)
+}
+
+// RevokeComponentReleaseWithResponse Revoke a component's release (admin)
+//
+// Downloads of the component are gated by scanning again. Requires an administrator; audited.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /components/{id}/release (the `RevokeComponentRelease` operationId).
+func (c *ClientWithResponses) RevokeComponentReleaseWithResponse(ctx context.Context, id ID, reqEditors ...RequestEditorFn) (*RevokeComponentReleaseResponse, error) {
+	rsp, err := c.RevokeComponentRelease(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRevokeComponentReleaseResponse(rsp)
+}
+
+// ReleaseComponentWithBodyWithResponse Release a component (admin)
+//
+// Scanning stops blocking downloads of this component, whatever its
+// scan state (quarantined, failed, pending or not scanned yet), until
+// the release expires or the component's content changes. Scans still
+// run and their results are recorded. Replaces an earlier release of
+// the component. Requires an administrator; audited.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /components/{id}/release (the `ReleaseComponent` operationId).
+func (c *ClientWithResponses) ReleaseComponentWithBodyWithResponse(ctx context.Context, id ID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReleaseComponentResponse, error) {
+	rsp, err := c.ReleaseComponentWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReleaseComponentResponse(rsp)
+}
+
+// ReleaseComponentWithResponse Release a component (admin)
+//
+// Scanning stops blocking downloads of this component, whatever its
+// scan state (quarantined, failed, pending or not scanned yet), until
+// the release expires or the component's content changes. Scans still
+// run and their results are recorded. Replaces an earlier release of
+// the component. Requires an administrator; audited.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /components/{id}/release (the `ReleaseComponent` operationId).
+func (c *ClientWithResponses) ReleaseComponentWithResponse(ctx context.Context, id ID, body ReleaseComponentJSONRequestBody, reqEditors ...RequestEditorFn) (*ReleaseComponentResponse, error) {
+	rsp, err := c.ReleaseComponent(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReleaseComponentResponse(rsp)
 }
 
 // ScanComponentWithBodyWithResponse Queue scans of a component now
@@ -14177,6 +14719,39 @@ func ParsePreviewCleanupPolicyResponse(rsp *http.Response) (*PreviewCleanupPolic
 	return response, nil
 }
 
+// ParseListComponentReleasesResponse parses an HTTP response from a ListComponentReleasesWithResponse call
+func ParseListComponentReleasesResponse(rsp *http.Response) (*ListComponentReleasesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListComponentReleasesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []ComponentRelease
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseDeleteComponentResponse parses an HTTP response from a DeleteComponentWithResponse call
 func ParseDeleteComponentResponse(rsp *http.Response) (*DeleteComponentResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -14222,6 +14797,68 @@ func ParseGetComponentResponse(rsp *http.Response) (*GetComponentResponse, error
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest ComponentDetail
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRevokeComponentReleaseResponse parses an HTTP response from a RevokeComponentReleaseWithResponse call
+func ParseRevokeComponentReleaseResponse(rsp *http.Response) (*RevokeComponentReleaseResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RevokeComponentReleaseResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseReleaseComponentResponse parses an HTTP response from a ReleaseComponentWithResponse call
+func ParseReleaseComponentResponse(rsp *http.Response) (*ReleaseComponentResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ReleaseComponentResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ComponentRelease
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

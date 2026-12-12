@@ -10,6 +10,7 @@ import { EmptyState, QueryError, TableSkeleton } from '../../components/states';
 import { WaiverModal } from '../../components/WaiverModal';
 import { formatDate, formatRelative } from '../../lib/format';
 import { notifySuccess } from '../../lib/notify';
+import { ReleasesSection } from './ReleasesSection';
 
 function expired(w: Waiver) {
   return !!w.expiresAt && new Date(w.expiresAt).getTime() < Date.now();
@@ -189,6 +190,7 @@ export default function WaiversPage() {
           </Table.ScrollContainer>
         )}
       </Paper>
+      <ReleasesSection />
       {editing && <WaiverModal waiver={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
       <ConfirmDelete
         opened={!!deleting}
