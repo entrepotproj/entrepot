@@ -188,15 +188,23 @@ func (s *Store) OutstandingJobs(ctx context.Context, componentID string, scanner
 
 // ClaimScanJob takes the next ready job (FOR UPDATE SKIP LOCKED), marks it
 // running, leases it to worker until now()+lease and records the component
-// content revision it is about to scan.
-func (s *Store) ClaimScanJob(ctx context.Context, worker string, lease time.Duration) (*ScanJob, error) {
+// content revision it is about to scan. With types, only jobs of scanners
+// of those types are taken (a worker that has only some scanner CLIs).
+func (s *Store) ClaimScanJob(ctx context.Context, worker string, lease time.Duration, types []string) (*ScanJob, error) {
+	var only any
+	if len(types) > 0 {
+		only = types
+	}
+	// The scanner filter is a subquery, not a join, so that FOR UPDATE
+	// SKIP LOCKED locks only the job row.
 	var id string
 	err := s.pool.QueryRow(ctx, `UPDATE scan_jobs SET status='running', locked_by=$1,
 			locked_until = now() + make_interval(secs => $2), attempts = attempts + 1, token_hash = NULL, updated_at = now(),
 			content_rev = (SELECT c.content_rev FROM components c WHERE c.id = scan_jobs.component_id)
 		WHERE id = (SELECT id FROM scan_jobs WHERE status='queued' AND run_after <= now()
+			AND ($3::text[] IS NULL OR scanner_id IN (SELECT sc.id FROM scanners sc WHERE sc.type = ANY($3::text[])))
 			ORDER BY run_after LIMIT 1 FOR UPDATE SKIP LOCKED)
-		RETURNING id`, worker, lease.Seconds()).Scan(&id)
+		RETURNING id`, worker, lease.Seconds(), only).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

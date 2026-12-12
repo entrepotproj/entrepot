@@ -800,6 +800,20 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Scanner" }
         default: { $ref: "#/components/responses/Error" }
+  /scan-workers:
+    get:
+      tags: [scanning]
+      operationId: listScanWorkers
+      summary: Running scan worker processes, the scanner types they take and the scanner versions they found
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ScanWorker" }
+        default: { $ref: "#/components/responses/Error" }
   /scanners/{name}:
     parameters:
       - { $ref: "#/components/parameters/Name" }
@@ -1839,6 +1853,34 @@ components:
     ScannerType:
       type: string
       enum: [trivy, grype, webhook, metadefender, clamav]
+    ScanWorker:
+      type: object
+      description: A process running scan workers (the server with in-process workers, or `entrepot scan-worker`), seen within the last two minutes.
+      required: [id, host, entrepotVersion, workers, scanners, startedAt, seenAt]
+      properties:
+        id: { type: string }
+        host: { type: string, description: "Host name (the pod name in Kubernetes)" }
+        entrepotVersion: { type: string }
+        scannerTypes:
+          type: array
+          items: { $ref: "#/components/schemas/ScannerType" }
+          description: "The scanner types whose jobs it takes (scan.scannerTypes); absent: every type"
+        workers: { type: integer, description: Concurrent scans it runs }
+        scanners:
+          type: array
+          description: "What its scanner CLIs reported, for the enabled trivy and grype scanners whose type it takes"
+          items: { $ref: "#/components/schemas/ScanWorkerScanner" }
+        startedAt: { type: string, format: date-time }
+        seenAt: { type: string, format: date-time }
+    ScanWorkerScanner:
+      type: object
+      required: [name, probedAt]
+      properties:
+        name: { type: string }
+        version: { type: string }
+        dbVersion: { type: string, description: The vulnerability database the CLI reported (Trivy) }
+        error: { type: string, description: Why the CLI could not be run }
+        probedAt: { type: string, format: date-time }
     TrivySettings:
       type: object
       properties:

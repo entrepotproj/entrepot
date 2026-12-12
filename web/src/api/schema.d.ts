@@ -602,6 +602,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scan-workers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Running scan worker processes, the scanner types they take and the scanner versions they found */
+        get: operations["listScanWorkers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scanners/{name}": {
         parameters: {
             query?: never;
@@ -1434,6 +1451,33 @@ export interface components {
         };
         /** @enum {string} */
         ScannerType: "trivy" | "grype" | "webhook" | "metadefender" | "clamav";
+        /** @description A process running scan workers (the server with in-process workers, or `entrepot scan-worker`), seen within the last two minutes. */
+        ScanWorker: {
+            id: string;
+            /** @description Host name (the pod name in Kubernetes) */
+            host: string;
+            entrepotVersion: string;
+            /** @description The scanner types whose jobs it takes (scan.scannerTypes); absent: every type */
+            scannerTypes?: components["schemas"]["ScannerType"][];
+            /** @description Concurrent scans it runs */
+            workers: number;
+            /** @description What its scanner CLIs reported, for the enabled trivy and grype scanners whose type it takes */
+            scanners: components["schemas"]["ScanWorkerScanner"][];
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: date-time */
+            seenAt: string;
+        };
+        ScanWorkerScanner: {
+            name: string;
+            version?: string;
+            /** @description The vulnerability database the CLI reported (Trivy) */
+            dbVersion?: string;
+            /** @description Why the CLI could not be run */
+            error?: string;
+            /** Format: date-time */
+            probedAt: string;
+        };
         TrivySettings: {
             /** @description Path to the trivy CLI (default "trivy") */
             binary?: string;
@@ -3247,6 +3291,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Scanner"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listScanWorkers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanWorker"][];
                 };
             };
             default: components["responses"]["Error"];

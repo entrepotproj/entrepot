@@ -103,6 +103,46 @@ jobs:
           tags: ${{ steps.meta-scanner.outputs.tags }}
           labels: ${{ steps.meta-scanner.outputs.labels }}
           build-args: VERSION=${{ needs.release.outputs.tag }}
+      # One image per scanner, for worker pools that take only its jobs, so
+      # each scanner is upgraded or rolled back on its own.
+      - name: Metadata (grype scanner)
+        id: meta-grype
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/entrepot-scanner-grype
+          tags: |
+            type=semver,pattern={{version}},value=${{ needs.release.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.release.outputs.tag }}
+            type=raw,value=latest
+      - name: Grype scanner image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: scanner-grype
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta-grype.outputs.tags }}
+          labels: ${{ steps.meta-grype.outputs.labels }}
+          build-args: VERSION=${{ needs.release.outputs.tag }}
+      - name: Metadata (trivy scanner)
+        id: meta-trivy
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/entrepot-scanner-trivy
+          tags: |
+            type=semver,pattern={{version}},value=${{ needs.release.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.release.outputs.tag }}
+            type=raw,value=latest
+      - name: Trivy scanner image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: scanner-trivy
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta-trivy.outputs.tags }}
+          labels: ${{ steps.meta-trivy.outputs.labels }}
+          build-args: VERSION=${{ needs.release.outputs.tag }}
 
   chart:
     runs-on: ubuntu-latest

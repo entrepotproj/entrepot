@@ -69,9 +69,21 @@ type Service struct {
 	// (MetaDefender) poll for results and back off while the scanner is
 	// busy (defaults 250ms, 2s and 1s; tests shorten them).
 	FilePollMin, FilePollMax, FileBusyBackoff time.Duration
+	// Version is the Entrepot version workers register with.
+	Version string
+	// WorkerHeartbeat is how often a process with workers renews its
+	// registration (default 30s); ProbeEvery how often it checks its
+	// scanner CLIs' versions again (default 15m).
+	WorkerHeartbeat, ProbeEvery time.Duration
+	// ProbeWait bounds how long a scanner test waits for the workers that
+	// take the scanner's type to answer (default 20s).
+	ProbeWait time.Duration
+	// QueueEvery is how often RunQueueMetrics reads the queue (default 15s).
+	QueueEvery time.Duration
 
 	workerID string
 	wake     chan struct{}
+	probeReq chan string
 
 	mu         sync.Mutex
 	reasons    map[string]reasonEntry
@@ -89,18 +101,23 @@ func New(d Deps) *Service {
 	var b [3]byte
 	_, _ = rand.Read(b[:])
 	return &Service{
-		Deps:         d,
-		MaxAttempts:  3,
-		RetryBackoff: 30 * time.Second,
-		Lease:        2 * time.Minute,
-		RescanEvery:  5 * time.Minute,
-		RescanBatch:  200,
-		ReapEvery:    15 * time.Second,
-		HTTP:         &http.Client{Timeout: 30 * time.Second},
-		workerID:     fmt.Sprintf("%s-%d-%s", host, os.Getpid(), hex.EncodeToString(b[:])),
-		wake:         make(chan struct{}, 1),
-		reasons:      map[string]reasonEntry{},
-		holds:        newHoldHub(maxHolds(d.Config)),
+		Deps:            d,
+		MaxAttempts:     3,
+		RetryBackoff:    30 * time.Second,
+		Lease:           2 * time.Minute,
+		RescanEvery:     5 * time.Minute,
+		RescanBatch:     200,
+		ReapEvery:       15 * time.Second,
+		HTTP:            &http.Client{Timeout: 30 * time.Second},
+		WorkerHeartbeat: 30 * time.Second,
+		ProbeEvery:      15 * time.Minute,
+		ProbeWait:       20 * time.Second,
+		QueueEvery:      15 * time.Second,
+		workerID:        fmt.Sprintf("%s-%d-%s", host, os.Getpid(), hex.EncodeToString(b[:])),
+		wake:            make(chan struct{}, 1),
+		probeReq:        make(chan string, 16),
+		reasons:         map[string]reasonEntry{},
+		holds:           newHoldHub(maxHolds(d.Config)),
 	}
 }
 
@@ -193,15 +210,20 @@ func (s *Service) notifyJobs(ctx context.Context) {
 }
 
 // listen relays Postgres notifications: verdict changes wake held
-// downloads, queued jobs wake this process's workers.
+// downloads, queued jobs wake this process's workers, and scanner tests
+// ask them to check their scanner CLIs.
 func (s *Service) listen(ctx context.Context) {
 	var lost bool
-	s.Store.Listen(ctx, []string{store.ChannelScanVerdict, store.ChannelScanJobs}, func(channel, payload string) {
+	s.Store.Listen(ctx, []string{store.ChannelScanVerdict, store.ChannelScanJobs, store.ChannelScanProbe}, func(channel, payload string) {
 		switch channel {
 		case store.ChannelScanVerdict:
 			s.holds.signal(payload)
 		case store.ChannelScanJobs:
 			s.notify()
+		case store.ChannelScanProbe:
+			if s.Config.Scan.Workers > 0 {
+				s.requestProbe(payload)
+			}
 		}
 	}, func(err error) {
 		if err != nil {
@@ -230,7 +252,10 @@ func (s *Service) Run(ctx context.Context) {
 		}(i)
 	}
 	if s.Config.Scan.Workers > 0 {
-		s.Logger.Info("scan workers started", "workers", s.Config.Scan.Workers, "id", s.workerID)
+		s.Logger.Info("scan workers started", "workers", s.Config.Scan.Workers, "id", s.workerID,
+			"scannerTypes", scannerTypesLabel(s.Config.Scan.ScannerTypes))
+		wg.Add(1)
+		go func() { defer wg.Done(); s.runRegistry(ctx) }()
 	}
 	wg.Add(3)
 	go func() { defer wg.Done(); s.listen(ctx) }()
@@ -266,7 +291,7 @@ func (s *Service) pollInterval() time.Duration {
 
 func (s *Service) worker(ctx context.Context, id string) {
 	for ctx.Err() == nil {
-		job, err := s.Store.ClaimScanJob(ctx, id, s.Lease)
+		job, err := s.Store.ClaimScanJob(ctx, id, s.Lease, s.Config.Scan.ScannerTypes)
 		if err != nil {
 			if ctx.Err() == nil {
 				s.Logger.Error("claim scan job", "err", err)

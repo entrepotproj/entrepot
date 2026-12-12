@@ -168,8 +168,8 @@ This runs `ajilaag/clamav-rest` as a StatefulSet with a Service on port 9000
   `/etc/clamav` to a volume mounted over it and appends the chart's options
   (`maxScanTime`, `alertExceedsMax`, `clamdConfig`), so the image's own
   defaults are kept across image updates.
-* **Network policy.** A NetworkPolicy lets only this release's server and
-  scan-worker pods (and `networkPolicy.extraFrom`) connect, since
+* **Network policy.** A NetworkPolicy lets only this release's server,
+  scan-worker and worker pool pods (and `networkPolicy.extraFrom`) connect, since
   clamav-rest has no authentication. It needs a network plugin that enforces
   NetworkPolicy; others ignore it.
 * **Pod security.** The pod runs as the image's `clamav` user (uid 100, gid

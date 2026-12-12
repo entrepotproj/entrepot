@@ -156,6 +156,38 @@ jobs:
         run: |
           docker run --rm --entrypoint trivy entrepot-scanner:ci --version
           docker run --rm --entrypoint grype entrepot-scanner:ci version
+      - name: Build Grype scanner image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: scanner-grype
+          load: true
+          tags: entrepot-scanner-grype:ci
+          build-args: VERSION=${{ github.sha }}
+      - name: Build Trivy scanner image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: scanner-trivy
+          load: true
+          tags: entrepot-scanner-trivy:ci
+          build-args: VERSION=${{ github.sha }}
+      # Each has only its own scanner, and takes only its jobs by default.
+      - name: Each scanner image has only its own scanner
+        run: |
+          docker run --rm --entrypoint grype entrepot-scanner-grype:ci version
+          docker run --rm --entrypoint trivy entrepot-scanner-trivy:ci --version
+          if docker run --rm --entrypoint trivy entrepot-scanner-grype:ci --version; then
+            echo "::error::the grype image has trivy"; exit 1
+          fi
+          if docker run --rm --entrypoint grype entrepot-scanner-trivy:ci version; then
+            echo "::error::the trivy image has grype"; exit 1
+          fi
+          for s in grype trivy; do
+            docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' entrepot-scanner-$s:ci \
+              | grep -x "ENTREPOT_SCAN_SCANNERTYPES=$s"
+            docker inspect -f '{{json .Config.Entrypoint}} {{.Config.User}}' entrepot-scanner-$s:ci
+          done
       # Releases also publish linux/arm64 images: build them here too, so a
       # build that only breaks for arm64 is caught before it is released.
       - name: Build the arm64 images (as releases do)
@@ -163,21 +195,64 @@ jobs:
         run: |
           docker buildx build --platform linux/arm64 --build-arg VERSION=${{ github.sha }} .
           docker buildx build --platform linux/arm64 --build-arg VERSION=${{ github.sha }} --target scanner .
+          docker buildx build --platform linux/arm64 --build-arg VERSION=${{ github.sha }} --target scanner-grype .
+          docker buildx build --platform linux/arm64 --build-arg VERSION=${{ github.sha }} --target scanner-trivy .
       - uses: helm/kind-action@v1
         with:
           cluster_name: entrepot
       - uses: azure/setup-helm@v4
       # With the chart's ClamAV (MAX_FILES lowered so a small archive
-      # exceeds it); clamd loads its signatures before it is ready.
+      # exceeds it; clamd loads its signatures before it is ready) and a
+      # worker pool per scanner: grype and trivy from their own images, and
+      # ClamAV, MetaDefender and webhook jobs in the "files" pool. Separate
+      # workers share the blob store, so it is a ReadWriteMany hostPath
+      # volume (kind has a single node).
       - name: Install chart
         run: |
-          kind load docker-image entrepot:ci --name entrepot
-          helm install entrepot deploy/helm/entrepot \
-            --set image.repository=entrepot --set image.tag=ci --set image.pullPolicy=Never \
-            --set postgresql.enabled=true --set baseURL=http://localhost:8080 \
-            --set auth.bootstrapToken=ci-token \
-            --set scanning.clamav.enabled=true --set scanning.clamav.maxFiles=5 \
-            --set scanning.clamav.resources.requests.cpu=250m --wait --timeout 10m
+          kind load docker-image entrepot:ci entrepot-scanner-grype:ci entrepot-scanner-trivy:ci --name entrepot
+          docker exec entrepot-control-plane sh -c 'mkdir -p /blobs && chmod 777 /blobs'
+          kubectl apply -f - <<'EOF'
+          apiVersion: v1
+          kind: PersistentVolume
+          metadata: {name: entrepot-blobs}
+          spec:
+            capacity: {storage: 5Gi}
+            accessModes: [ReadWriteMany]
+            storageClassName: manual
+            hostPath: {path: /blobs}
+          ---
+          apiVersion: v1
+          kind: PersistentVolumeClaim
+          metadata: {name: entrepot-blobs}
+          spec:
+            accessModes: [ReadWriteMany]
+            storageClassName: manual
+            volumeName: entrepot-blobs
+            resources: {requests: {storage: 5Gi}}
+          EOF
+          cat > ci-values.yaml <<'EOF'
+          image: {repository: entrepot, tag: ci, pullPolicy: Never}
+          postgresql: {enabled: true}
+          baseURL: http://localhost:8080
+          auth: {bootstrapToken: ci-token}
+          blobStores:
+            - name: default
+              type: file
+              volume: {accessMode: ReadWriteMany, existingClaim: entrepot-blobs}
+          scanning:
+            clamav:
+              enabled: true
+              maxFiles: 5
+              resources: {requests: {cpu: 250m}}
+            workerPools:
+              grype: {enabled: true, image: {repository: entrepot-scanner-grype, tag: ci}}
+              trivy: {enabled: true, image: {repository: entrepot-scanner-trivy, tag: ci}}
+              files: {enabled: true, image: {repository: entrepot, tag: ci}}
+          EOF
+          helm install entrepot deploy/helm/entrepot -f ci-values.yaml --wait --timeout 10m
+          # The server pods take no scan jobs: every type has a pool.
+          kubectl get configmap entrepot -o jsonpath='{.data.config\.yaml}' | tee config.yaml
+          test "$(yq '.scan.workers' config.yaml)" = 0
       - name: Smoke test
         run: |
           kubectl port-forward svc/entrepot 8080:80 &
@@ -232,15 +307,73 @@ jobs:
             kubectl run "$1" --image="$CLAMAV_IMAGE" --restart=Never --rm -i --quiet ${2:+--labels="$2"} \
               --command -- wget -q -T 5 -O- http://entrepot-clamav:9000/version
           }
-          # A pod with the scan-worker labels gets through...
+          # Pods with the scan-worker or worker pool labels get through...
           probe np-allowed app.kubernetes.io/name=entrepot,app.kubernetes.io/instance=entrepot,app.kubernetes.io/component=scan-worker
+          probe np-allowed-pool app.kubernetes.io/name=entrepot,app.kubernetes.io/instance=entrepot,app.kubernetes.io/component=scan-worker-pool,entrepot.io/scan-pool=files
           # ...any other pod doesn't.
           if probe np-denied; then
             echo "::error::a pod outside Entrepot reached clamav-rest"; exit 1
           fi
+      # Real Grype and Trivy in their pools: each pool is registered with
+      # its types, Test reports the versions the images pin, and a package
+      # with a known CVE gets a result from each (vulnerability databases
+      # downloaded by the pools).
+      - name: Grype and Trivy worker pools
+        run: |
+          kubectl port-forward svc/entrepot 8082:80 &
+          for i in $(seq 1 30); do curl -fsS localhost:8082/readyz && break; sleep 2; done
+          api() { curl -fsS -H "Authorization: Bearer ci-token" -H 'Content-Type: application/json' "$@"; }
+          for i in $(seq 30); do
+            api localhost:8082/api/v1/scan-workers > workers.json
+            test "$(jq length workers.json)" = 3 && break; sleep 2
+          done
+          jq . workers.json
+          jq -e '[.[].scannerTypes | sort | join(",")] | sort == ["clamav,metadefender,webhook","grype","trivy"]' workers.json
+
+          api -X POST localhost:8082/api/v1/scanners -d '{"name":"grype","type":"grype"}'
+          api -X POST localhost:8082/api/v1/scanners -d '{"name":"trivy","type":"trivy"}'
+          G=$(sed -n 's/^ARG GRYPE_VERSION=//p' Dockerfile)
+          T=$(sed -n 's/^ARG TRIVY_VERSION=//p' Dockerfile)
+          api -X POST localhost:8082/api/v1/scanners/grype/test | tee grype-test.json; echo
+          jq -e --arg v "$G on 1 scan worker" '.ok and (.message | contains($v))' grype-test.json
+          api -X POST localhost:8082/api/v1/scanners/trivy/test | tee trivy-test.json; echo
+          jq -e --arg v "$T" '.ok and (.message | contains($v)) and (.message | contains("on 1 scan worker"))' trivy-test.json
+
+          # lodash 4.17.20 (CVE-2021-23337), published to a warn repository.
+          api -X POST localhost:8082/api/v1/repositories -d '{"name":"npm","format":"npm","kind":"hosted",
+            "blobStore":"default","scan":{"scanners":["grype","trivy"],"mode":"warn"}}'
+          curl -fsSLo lodash.tgz https://registry.npmjs.org/lodash/-/lodash-4.17.20.tgz
+          base64 -w0 lodash.tgz > lodash.b64
+          jq -n --rawfile d lodash.b64 --argjson n "$(stat -c %s lodash.tgz)" '{name: "lodash",
+            versions: {"4.17.20": {name: "lodash", version: "4.17.20",
+              dist: {tarball: "http://localhost:8080/repository/npm/lodash/-/lodash-4.17.20.tgz"}}},
+            "dist-tags": {latest: "4.17.20"},
+            _attachments: {"lodash-4.17.20.tgz": {content_type: "application/octet-stream", data: $d, length: $n}}}' > pkg.json
+          api -X PUT --data-binary @pkg.json localhost:8082/repository/npm/lodash
+          id=$(api 'localhost:8082/api/v1/repositories/npm/components?q=lodash' | jq -r '.[] | select(.version == "4.17.20") | .id')
+          for i in $(seq 120); do
+            api "localhost:8082/api/v1/components/$id/scans" > scans.json
+            test "$(jq '[.results[] | select(.status == "ok")] | length' scans.json)" = 2 && break; sleep 5
+          done
+          jq '{scanState, results: [.results[] | {scanner, status, error, counts}], jobs}' scans.json
+          jq -e '[.results[] | select(.status == "ok" and any(.findings[];
+            .package == "lodash" and (.vulnId == "CVE-2021-23337" or .vulnId == "GHSA-35jh-r3h4-6jhm")))
+            | .scanner] | sort == ["grype","trivy"]' scans.json
+
+          # The server reports the queues; each pool reports its own scans.
+          curl -fsS localhost:8082/metrics | grep '^entrepot_scan_jobs_queued{' | tee queued.txt
+          grep -q 'scanner="grype"' queued.txt && grep -q 'scanner="trivy"' queued.txt
+          kubectl port-forward deploy/entrepot-scan-worker-grype 8091:8081 &
+          for i in $(seq 15); do curl -fsS localhost:8091/metrics > pool-metrics.txt && break; sleep 1; done
+          grep '^entrepot_scan_jobs_total{' pool-metrics.txt | tee pool-jobs.txt
+          grep -q 'scanner="grype"' pool-jobs.txt
+          if grep -q 'scanner="trivy"' pool-jobs.txt; then
+            echo "::error::the grype pool ran a trivy job"; exit 1
+          fi
       - name: Debug on failure
         if: failure()
         run: |
-          kubectl get all,networkpolicy -A
+          kubectl get all,networkpolicy,pvc,pv -A
           kubectl logs -l app.kubernetes.io/component=server --tail=200 --all-containers || true
+          kubectl logs -l app.kubernetes.io/component=scan-worker-pool --tail=200 --all-containers --prefix || true
           kubectl logs -l app.kubernetes.io/component=clamav --tail=200 --all-containers || true

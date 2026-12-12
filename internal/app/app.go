@@ -116,6 +116,7 @@ func New(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*App, er
 		helm.New(env),
 	)
 	scanner := scan.New(scan.Deps{Config: cfg, Store: st, Repos: repos, Formats: formats, Secrets: box, URLs: urls, Logger: logger})
+	scanner.Version = api.Version
 	scanner.Attach()
 	cleaner := cleanup.New(cleanup.Deps{Store: st, Repos: repos, Formats: formats, Logger: logger})
 	a := &App{Config: cfg, Pool: pool, Store: st, Repos: repos, Env: env, Formats: formats, Logger: logger,
@@ -153,6 +154,7 @@ func (a *App) Close() { a.Pool.Close() }
 func (a *App) RunBackground(ctx context.Context) {
 	go a.Repos.RunMaintenance(ctx, 15*time.Minute, a.Logger)
 	go a.Scan.Run(ctx)
+	go a.Scan.RunQueueMetrics(ctx)
 	go a.backfillRaw(ctx)
 	go a.Cleanup.Run(ctx, a.Config.Cleanup.Interval)
 	flush := a.Config.Usage.FlushInterval

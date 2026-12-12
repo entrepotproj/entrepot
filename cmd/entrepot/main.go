@@ -3,7 +3,8 @@
 //	entrepot serve   [-config file]   run the server (default)
 //	entrepot migrate [-config file]   apply database migrations and exit
 //	entrepot gc      [-config file]   garbage-collect unreferenced blobs
-//	entrepot scan-worker [-config file] [-health-addr :8081]  run scan workers only (no HTTP API)
+//	entrepot scan-worker [-config file] [-health-addr :8081]  run scan workers only (no HTTP API;
+//	                                                          /healthz, /readyz and /metrics on -health-addr)
 //	entrepot check-config [-config file]  validate configuration and print it (secrets redacted)
 //	entrepot version
 package main
@@ -25,6 +26,7 @@ import (
 	"github.com/entrepotproj/entrepot/internal/app"
 	"github.com/entrepotproj/entrepot/internal/config"
 	"github.com/entrepotproj/entrepot/internal/db"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"gopkg.in/yaml.v3"
 )
 
@@ -37,7 +39,7 @@ func main() {
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	cfgPath := fs.String("config", os.Getenv("ENTREPOT_CONFIG"), "path to config file (env ENTREPOT_CONFIG)")
 	healthAddr := fs.String("health-addr", os.Getenv("ENTREPOT_SCAN_WORKER_ADDR"),
-		"scan-worker: serve /healthz and /readyz on this address (env ENTREPOT_SCAN_WORKER_ADDR)")
+		"scan-worker: serve /healthz, /readyz and /metrics on this address (env ENTREPOT_SCAN_WORKER_ADDR)")
 	_ = fs.Parse(args)
 
 	if cmd == "version" {
@@ -166,6 +168,8 @@ func scanWorker(ctx context.Context, cfg *config.Config, logger *slog.Logger, he
 			}
 			w.Write([]byte("ready")) //nolint:errcheck
 		})
+		// The scan metrics of the scans this process runs.
+		mux.Handle("/metrics", promhttp.Handler())
 		srv := &http.Server{Addr: healthAddr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 		go func() {
 			if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -174,10 +178,17 @@ func scanWorker(ctx context.Context, cfg *config.Config, logger *slog.Logger, he
 		}()
 		defer srv.Close()
 	}
-	logger.Info("entrepot scan worker starting", "workers", cfg.Scan.Workers, "version", api.Version)
+	logger.Info("entrepot scan worker starting", "workers", cfg.Scan.Workers, "scannerTypes", scannerTypes(cfg.Scan.ScannerTypes), "version", api.Version)
 	a.Scan.Run(ctx)
 	logger.Info("scan worker stopped")
 	return nil
+}
+
+func scannerTypes(types []string) string {
+	if len(types) == 0 {
+		return "all"
+	}
+	return strings.Join(types, ",")
 }
 
 func printConfig(cfg *config.Config) {

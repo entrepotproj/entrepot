@@ -393,8 +393,9 @@ type TestResult struct {
 	Version string
 }
 
-// TestScanner checks that a scanner works: the CLI runs (version), or the
-// webhook accepts a signed ping.
+// TestScanner checks that a scanner works: the CLI runs (version) here or,
+// when this process doesn't take its type, on the scan workers that do; or
+// the service (webhook, MetaDefender, ClamAV) answers.
 func (s *Service) TestScanner(ctx context.Context, sc *store.Scanner) TestResult {
 	ls, err := s.loadScanner(sc)
 	if err != nil {
@@ -462,27 +463,40 @@ func (s *Service) TestScanner(ctx context.Context, sc *store.Scanner) TestResult
 		msg := h.Version + " is ready: signatures " + sigs + "; a harmless file is clean and the EICAR test file is detected"
 		return TestResult{OK: true, Message: msg, Version: h.Version}
 	default:
-		dir, err := s.workDir("test0000")
-		if err != nil {
-			return TestResult{Message: err.Error()}
+		var res TestResult
+		if s.takes(ls.Type) {
+			res = s.testLocally(ctx, ls)
+		} else {
+			// The CLI runs on the scan workers that take this type, not
+			// here: they check it and report back.
+			res = s.testOnWorkers(ctx, ls)
 		}
-		defer os.RemoveAll(dir)
-		v, db, err := s.driver(ls, dir).Version(ctx)
-		if err != nil {
-			return TestResult{Message: err.Error()}
-		}
-		msg := ls.Type + " " + v
-		if db != "" {
-			msg += ", vulnerability DB " + db
-		}
-		if t := ls.Cfg.Trivy; ls.Type == TypeTrivy && t != nil && t.ServerURL != "" {
+		if t := ls.Cfg.Trivy; res.OK && ls.Type == TypeTrivy && t != nil && t.ServerURL != "" {
 			if err := s.checkTrivyServer(ctx, t.ServerURL); err != nil {
-				return TestResult{Message: msg + "; server: " + err.Error(), Version: v}
+				return TestResult{Message: res.Message + "; server: " + err.Error(), Version: res.Version}
 			}
-			msg += "; server " + t.ServerURL + " is healthy"
+			res.Message += "; server " + t.ServerURL + " is healthy"
 		}
-		return TestResult{OK: true, Message: msg, Version: v}
+		return res
 	}
+}
+
+// testLocally runs a CLI scanner's version command in this process.
+func (s *Service) testLocally(ctx context.Context, ls *loadedScanner) TestResult {
+	dir, err := s.workDir("test0000")
+	if err != nil {
+		return TestResult{Message: err.Error()}
+	}
+	defer os.RemoveAll(dir)
+	v, db, err := s.driver(ls, dir).Version(ctx)
+	if err != nil {
+		return TestResult{Message: err.Error()}
+	}
+	msg := ls.Type + " " + v
+	if db != "" {
+		msg += ", vulnerability DB " + db
+	}
+	return TestResult{OK: true, Message: msg, Version: v}
 }
 
 func (s *Service) checkTrivyServer(ctx context.Context, url string) error {

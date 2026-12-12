@@ -22,6 +22,7 @@ import {
   Tooltip,
 } from '@mantine/core';
 import {
+  IconAlertTriangle,
   IconCircleCheck,
   IconCircleX,
   IconInfoCircle,
@@ -38,12 +39,13 @@ import {
   isNotImplemented,
   unwrap,
   unwrapVoid,
+  type ScanWorker,
   type Scanner,
   type ScannerInput,
   type ScannerTestResult,
   type ScannerType,
 } from '../../api/client';
-import { qk2, useRepositories, useScanners, useSystemInfo } from '../../api/queries';
+import { qk2, useRepositories, useScanners, useScanWorkers, useSystemInfo } from '../../api/queries';
 import { ScannerTypeBadge } from '../../components/badges';
 import { CodeBlock } from '../../components/CodeBlock';
 import { ConfirmDelete } from '../../components/ConfirmDelete';
@@ -55,8 +57,8 @@ import { notifySuccess } from '../../lib/notify';
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 
 const TYPE_HELP: Record<ScannerType, string> = {
-  trivy: 'Runs the Trivy CLI, optionally against a Trivy server that holds the vulnerability database. Scans every format, including Docker images and OS packages.',
-  grype: 'Runs the Grype CLI on this server. Scans every format, including Docker images and OS packages.',
+  trivy: 'Runs the Trivy CLI on the scan workers, optionally against a Trivy server that holds the vulnerability database. Scans every format, including Docker images and OS packages.',
+  grype: 'Runs the Grype CLI on the scan workers. Scans every format, including Docker images and OS packages.',
   webhook: 'Sends scan requests to your own HTTP service, which reports findings back asynchronously.',
   metadefender:
     'Sends the files of each package to OPSWAT MetaDefender Core for multi-engine malware analysis. Docker images are sent layer by layer. Files it already analysed with the same rule are matched by hash and not uploaded again.',
@@ -290,6 +292,8 @@ function ScannerModal({ scanner, onClose }: { scanner: Scanner | null; onClose: 
         : unwrap(api.POST('/scanners', { body })),
     onSuccess: (s) => {
       qc.invalidateQueries({ queryKey: qk2.scanners });
+      // Workers check a changed CLI scanner at once; show their versions.
+      setTimeout(() => qc.invalidateQueries({ queryKey: qk2.scanWorkers }), 1500);
       notifySuccess(`Scanner ${s.name} saved`);
       onClose();
     },
@@ -676,8 +680,165 @@ function TestResult({ r }: { r?: ScannerTestResult | 'pending' }) {
   );
 }
 
+const CLI_TYPES: ScannerType[] = ['trivy', 'grype'];
+
+function plural(n: number, what: string) {
+  return `${n} ${what}${n === 1 ? '' : 's'}`;
+}
+
+function takes(w: ScanWorker, type: ScannerType) {
+  return !w.scannerTypes || w.scannerTypes.includes(type);
+}
+
+// The scan workers that take a scanner's jobs and, for CLI scanners, the
+// versions they found.
+function WorkersCell({ s, workers }: { s: Scanner; workers?: ScanWorker[] }) {
+  if (!workers) {
+    return (
+      <Text size="sm" c="dimmed">
+        —
+      </Text>
+    );
+  }
+  const takers = workers.filter((w) => takes(w, s.type));
+  if (takers.length === 0) {
+    return (
+      <Tooltip
+        label={`No running scan worker takes ${s.type} jobs, so scans with ${s.name} stay queued. Run a scan worker whose scan.scannerTypes include ${s.type} (in Helm, a worker pool).`}
+        multiline
+        maw={360}
+        withArrow
+      >
+        <Badge variant="light" color="orange" tt="none" radius="sm" leftSection={<IconAlertTriangle size={12} />}>
+          No worker
+        </Badge>
+      </Tooltip>
+    );
+  }
+  if (!CLI_TYPES.includes(s.type)) {
+    return <Text size="sm">{plural(takers.length, 'worker')}</Text>;
+  }
+  const probes = takers.map((w) => ({ host: w.host, p: w.scanners.find((x) => x.name === s.name) }));
+  const versions = [...new Set(probes.flatMap(({ p }) => (p?.version && !p.error ? [p.version] : [])))].sort();
+  const failed = probes.filter(({ p }) => p?.error);
+  return (
+    <Stack gap={0}>
+      <Text size="sm">
+        {plural(takers.length, 'worker')}
+        {versions.length > 0 && ` · ${versions.join(', ')}`}
+      </Text>
+      {failed.length > 0 && (
+        <Tooltip
+          label={failed.map(({ host, p }) => `${host}: ${p?.error}`).join('\n')}
+          multiline
+          maw={420}
+          withArrow
+          style={{ whiteSpace: 'pre-line' }}
+        >
+          <Text size="xs" c="red">
+            fails on {plural(failed.length, 'worker')}
+          </Text>
+        </Tooltip>
+      )}
+    </Stack>
+  );
+}
+
+// The processes running scan workers: what they take and which scanner
+// versions they run.
+function ScanWorkersSection({ workers, scanners }: { workers: ScanWorker[]; scanners: Scanner[] }) {
+  return (
+    <Paper p={0} mt="lg">
+      <Stack gap={2} p="md" pb="xs">
+        <Text fw={600}>Scan workers</Text>
+        <Text size="sm" c="dimmed">
+          Processes running scans: the server&apos;s own workers and <Code>entrepot scan-worker</Code> deployments, with the
+          scanner types they take and the scanner versions they found. Pin or upgrade a scanner by changing the image of the
+          workers that take its type.
+        </Text>
+      </Stack>
+      {workers.length === 0 ? (
+        <Alert color="orange" icon={<IconAlertTriangle size={16} />} m="md" mt={0}>
+          No scan workers are running{scanners.length > 0 ? ': scans stay queued' : ''}.
+        </Alert>
+      ) : (
+        <Table.ScrollContainer minWidth={760}>
+          <Table>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Host</Table.Th>
+                <Table.Th>Takes</Table.Th>
+                <Table.Th>Scanner versions</Table.Th>
+                <Table.Th>Entrepot</Table.Th>
+                <Table.Th>Running since</Table.Th>
+                <Table.Th>Last seen</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {workers.map((w) => (
+                <Table.Tr key={w.id}>
+                  <Table.Td>
+                    <Text size="sm" ff="monospace">
+                      {w.host}
+                    </Text>
+                    <Text size="xs" c="dimmed">
+                      {plural(w.workers, 'concurrent scan')}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td>
+                    {w.scannerTypes ? (
+                      <Group gap={4}>
+                        {w.scannerTypes.map((t) => (
+                          <ScannerTypeBadge key={t} type={t} />
+                        ))}
+                      </Group>
+                    ) : (
+                      <Text size="sm">every type</Text>
+                    )}
+                  </Table.Td>
+                  <Table.Td>
+                    {w.scanners.length === 0 ? (
+                      <Text size="sm" c="dimmed">
+                        —
+                      </Text>
+                    ) : (
+                      <Stack gap={0}>
+                        {w.scanners.map((p) => (
+                          <Text key={p.name} size="sm" c={p.error ? 'red' : undefined} title={p.error ?? p.dbVersion ?? ''}>
+                            {p.name} {p.error ? '— fails' : p.version}
+                            {p.dbVersion && !p.error && (
+                              <Text span size="xs" c="dimmed">
+                                {' '}
+                                · DB {p.dbVersion}
+                              </Text>
+                            )}
+                          </Text>
+                        ))}
+                      </Stack>
+                    )}
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="sm">{w.entrepotVersion || '—'}</Text>
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="sm">{formatRelative(w.startedAt)}</Text>
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="sm">{formatRelative(w.seenAt)}</Text>
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </Table.ScrollContainer>
+      )}
+    </Paper>
+  );
+}
+
 export default function ScannersPage() {
   const { data, isPending, error, refetch } = useScanners();
+  const workers = useScanWorkers(!error);
   const repos = useRepositories();
   const qc = useQueryClient();
   const [editing, setEditing] = useState<Scanner | 'new' | null>(null);
@@ -697,6 +858,7 @@ export default function ScannersPage() {
     onMutate: (name) => setTests((t) => ({ ...t, [name]: 'pending' })),
     onSuccess: (r, name) => {
       setTests((t) => ({ ...t, [name]: r }));
+      qc.invalidateQueries({ queryKey: qk2.scanWorkers });
       if (r.ok) notifySuccess(r.message || `Scanner ${name} is reachable`, r.version ? `${name} ${r.version}` : name);
     },
     onError: (_e, name) =>
@@ -740,7 +902,7 @@ export default function ScannersPage() {
             }
           />
         ) : (
-          <Table.ScrollContainer minWidth={760}>
+          <Table.ScrollContainer minWidth={880}>
             <Table>
               <Table.Thead>
                 <Table.Tr>
@@ -749,6 +911,7 @@ export default function ScannersPage() {
                   <Table.Th>Target</Table.Th>
                   <Table.Th>Rescan</Table.Th>
                   <Table.Th>Used by</Table.Th>
+                  <Table.Th>Workers</Table.Th>
                   <Table.Th>Test</Table.Th>
                   <Table.Th w={120} />
                 </Table.Tr>
@@ -792,6 +955,9 @@ export default function ScannersPage() {
                         </Text>
                       </Table.Td>
                       <Table.Td>
+                        <WorkersCell s={s} workers={workers.data} />
+                      </Table.Td>
+                      <Table.Td>
                         <TestResult r={tests[s.name]} />
                       </Table.Td>
                       <Table.Td>
@@ -827,6 +993,7 @@ export default function ScannersPage() {
           </Table.ScrollContainer>
         )}
       </Paper>
+      {data && workers.data && <ScanWorkersSection workers={workers.data} scanners={data} />}
       {editing && <ScannerModal scanner={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
       <ConfirmDelete
         opened={!!deleting}

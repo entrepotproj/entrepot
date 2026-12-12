@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -18,6 +19,7 @@ func TestEnvOverrides(t *testing.T) {
 		"ENTREPOT_AUTH_SESSIONTTL":     "2h",
 		"ENTREPOT_DATABASE_MAXCONNS":   "7",
 		"ENTREPOT_AUTH_GITLAB":         `[{"name":"gl","issuerURL":"https://gitlab","audience":"x"}]`,
+		"ENTREPOT_SCAN_SCANNERTYPES":   "grype, clamav",
 	}
 	cfg := Default()
 	if err := applyEnv(reflectValue(cfg), EnvPrefix, func(k string) (string, bool) { v, ok := env[k]; return v, ok }); err != nil {
@@ -34,6 +36,9 @@ func TestEnvOverrides(t *testing.T) {
 	}
 	if len(cfg.Auth.GitLab) != 1 || cfg.Auth.GitLab[0].Name != "gl" {
 		t.Fatalf("gitlab override: %+v", cfg.Auth.GitLab)
+	}
+	if len(cfg.Scan.ScannerTypes) != 2 || cfg.Scan.ScannerTypes[0] != "grype" || cfg.Scan.ScannerTypes[1] != "clamav" {
+		t.Fatalf("scanner types override: %v", cfg.Scan.ScannerTypes)
 	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
@@ -60,6 +65,11 @@ func TestValidate(t *testing.T) {
 	}
 	if cfg.GitLabAudience(cfg.Auth.GitLab[0]) != "https://e.example.com" {
 		t.Fatalf("audience default: %q", cfg.GitLabAudience(cfg.Auth.GitLab[0]))
+	}
+	// A typo in scan.scannerTypes would leave that scanner's jobs queued.
+	cfg.Scan.ScannerTypes = []string{"grype", "gripe"}
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), `unknown scanner type "gripe"`) {
+		t.Fatalf("expected unknown scanner type error, got %v", err)
 	}
 }
 

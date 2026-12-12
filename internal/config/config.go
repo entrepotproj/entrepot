@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -134,6 +135,10 @@ type Scan struct {
 	// Workers is the number of in-process scan workers (0 disables them, e.g.
 	// when a separate `entrepot scan-worker` deployment runs the scanners).
 	Workers int `yaml:"workers"`
+	// ScannerTypes restricts this process's workers to jobs of these scanner
+	// types (empty: every type), so that, for example, one Deployment runs
+	// grype jobs from an image with only grype installed.
+	ScannerTypes []string `yaml:"scannerTypes"`
 	// WorkDir holds temporary scan inputs (SBOMs, OCI layouts).
 	WorkDir string `yaml:"workDir"`
 	// JobTimeout bounds a single scan (and webhook callbacks).
@@ -147,6 +152,10 @@ type Scan struct {
 	// process (default 1000); further ones are asked to retry (503).
 	MaxHolds int `yaml:"maxHolds"`
 }
+
+// ScannerTypes are the scanner types scan.scannerTypes accepts (the types
+// of internal/scan; TestScannerTypesMatch keeps the lists in step).
+var ScannerTypes = []string{"trivy", "grype", "webhook", "metadefender", "clamav"}
 
 // Cleanup configures scheduled cleanup policy runs.
 type Cleanup struct {
@@ -317,6 +326,11 @@ func (c *Config) Validate() error {
 		}
 		if g.Audience == "" && c.Server.BaseURL == "" {
 			errs = append(errs, fmt.Errorf("auth.gitlab[%d]: audience is required when server.baseURL is unset", i))
+		}
+	}
+	for _, t := range c.Scan.ScannerTypes {
+		if !slices.Contains(ScannerTypes, t) {
+			errs = append(errs, fmt.Errorf("scan.scannerTypes: unknown scanner type %q (one of %s)", t, strings.Join(ScannerTypes, ", ")))
 		}
 	}
 	if c.Secrets.Key != "" && len(c.Secrets.Key) < 32 {
