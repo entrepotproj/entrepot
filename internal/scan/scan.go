@@ -84,6 +84,10 @@ type Service struct {
 	workerID string
 	wake     chan struct{}
 	probeReq chan string
+	// listening is closed once the first LISTEN for scan notifications
+	// succeeded: from then on this process hears probe requests.
+	listening     chan struct{}
+	listeningOnce sync.Once
 
 	mu         sync.Mutex
 	reasons    map[string]reasonEntry
@@ -116,6 +120,7 @@ func New(d Deps) *Service {
 		workerID:        fmt.Sprintf("%s-%d-%s", host, os.Getpid(), hex.EncodeToString(b[:])),
 		wake:            make(chan struct{}, 1),
 		probeReq:        make(chan string, 16),
+		listening:       make(chan struct{}),
 		reasons:         map[string]reasonEntry{},
 		holds:           newHoldHub(maxHolds(d.Config)),
 	}
@@ -226,6 +231,9 @@ func (s *Service) listen(ctx context.Context) {
 			}
 		}
 	}, func(err error) {
+		if err == nil {
+			s.listeningOnce.Do(func() { close(s.listening) })
+		}
 		if err != nil {
 			if !lost {
 				s.Logger.Warn("scan notifications lost; held downloads poll until reconnected", "err", err)

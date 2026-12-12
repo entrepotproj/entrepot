@@ -87,6 +87,13 @@ func (s *Service) runRegistry(ctx context.Context) {
 		}
 		s.probeAll(ctx)
 	}
+	// Register once this process listens for probe requests, so that every
+	// registered worker answers a scanner test.
+	select {
+	case <-s.listening:
+	case <-ctx.Done():
+		return
+	}
 	register()
 	defer func() {
 		dctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
