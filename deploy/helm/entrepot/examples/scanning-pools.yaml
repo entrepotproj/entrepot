@@ -1,0 +1,37 @@
+# Scanning with a worker pool per scanner: Grype and Trivy each run in their
+# own Deployment, from an image with only that scanner, so each is scaled,
+# upgraded (image.tag) and rolled back on its own. ClamAV and MetaDefender
+# jobs run in the "files" pool, off the server pods. Trivy uses a shared
+# Trivy server for its vulnerability database.
+baseURL: https://entrepot.example.com
+database:
+  existingSecret: entrepot-db
+auth:
+  existingSecret: entrepot-auth   # session-secret, secrets-key, trivy-token
+blobStores:
+  - name: artifacts
+    type: s3
+    s3: {bucket: my-entrepot-artifacts, region: eu-west-2, redirectDownloads: true}
+serviceAccount:
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/entrepot-s3
+replicaCount: 2
+scanning:
+  workerPools:
+    grype:
+      enabled: true
+      replicaCount: 2
+    trivy:
+      enabled: true
+      # Pin Trivy while Grype moves on, for example:
+      # image: {repository: ghcr.io/entrepotproj/entrepot-scanner-trivy, tag: "1.9.0"}
+      cache: {size: ""}            # the Trivy server holds the database
+    files:
+      enabled: true
+  trivyServer:
+    enabled: true
+  clamav:
+    enabled: true
+metrics:
+  serviceMonitor:
+    enabled: true                  # also a PodMonitor for the scan workers

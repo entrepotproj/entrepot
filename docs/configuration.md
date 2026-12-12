@@ -27,6 +27,7 @@ followed by its upper-cased path joined with `_`:
 | `secrets.key` | `ENTREPOT_SECRETS_KEY` (`_FILE`) | derived from `auth.sessionSecret`. Encrypts secrets stored in Postgres; same on all replicas |
 | `secrets.previousKeys` | comma-separated | none. Old keys that can still decrypt during a rotation; values are re-encrypted with the current key at startup |
 | `scan.workers` | `ENTREPOT_SCAN_WORKERS` | `2` in-process scan workers (`0` when a separate `entrepot scan-worker` runs them) |
+| `scan.scannerTypes` | `ENTREPOT_SCAN_SCANNERTYPES` | empty: this process's workers take jobs of every scanner type. Otherwise a list (comma-separated in the variable) of `trivy`, `grype`, `webhook`, `metadefender`, `clamav`; other names fail at startup. The `entrepot-scanner-grype` and `-trivy` images set it to their scanner. See [Where scans run](scanning.md#where-scans-run) |
 | `scan.workDir` / `scan.jobTimeout` / `scan.pollInterval` | `ENTREPOT_SCAN_*` | temp dir / `15m` / `2s` |
 | `scan.maxHolds` | `ENTREPOT_SCAN_MAXHOLDS` | `1000` downloads held for a scan verdict per process; more are answered `503` at once |
 | `scan.errorRetryInterval` | `ENTREPOT_SCAN_ERRORRETRYINTERVAL` | `15m`: how long after a failed scan it is retried, in repositories with `blockOnError` (`0` disables) |

@@ -79,3 +79,70 @@ app.kubernetes.io/component: server
 {{- randAlphaNum (int .len) }}
 {{- end }}
 {{- end }}
+
+{{/* Scanner types (scan.scannerTypes accepts these; internal/config). */}}
+{{- define "entrepot.scannerTypes" -}}
+trivy,grype,webhook,metadefender,clamav
+{{- end }}
+
+{{/*
+The scanner types the enabled worker pools take, comma separated, after
+checking the pools: scanning.worker and pools are exclusive, every pool
+lists known types, and no type is in two pools.
+*/}}
+{{- define "entrepot.poolTypes" -}}
+{{- $all := include "entrepot.scannerTypes" . | splitList "," }}
+{{- $taken := list }}
+{{- range $name, $p := .Values.scanning.workerPools }}
+{{- if and $p $p.enabled }}
+{{- if $.Values.scanning.worker.enabled }}
+{{- fail "scanning.worker and scanning.workerPools: enable one or the other (worker pools replace the single scan-worker Deployment)" }}
+{{- end }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?$" $name) }}
+{{- fail (printf "scanning.workerPools.%s: a pool name is lower-case letters, digits and dashes (at most 32)" $name) }}
+{{- end }}
+{{- if not $p.types }}
+{{- fail (printf "scanning.workerPools.%s.types: list the scanner types the pool takes (%s)" $name (join ", " $all)) }}
+{{- end }}
+{{- range $p.types }}
+{{- if not (has . $all) }}
+{{- fail (printf "scanning.workerPools.%s.types: unknown scanner type %q (one of %s)" $name . (join ", " $all)) }}
+{{- end }}
+{{- if has . $taken }}
+{{- fail (printf "scanning.workerPools: scanner type %q is in more than one enabled pool" .) }}
+{{- end }}
+{{- $taken = append $taken . }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- join "," $taken }}
+{{- end }}
+
+{{/*
+The scanner types the server pods' in-process workers take, comma
+separated: with worker pools, the types no pool takes; empty means every
+type (no pools) or, with pools, see entrepot.serverScanWorkers.
+*/}}
+{{- define "entrepot.serverScannerTypes" -}}
+{{- $pool := include "entrepot.poolTypes" . | splitList "," | compact }}
+{{- $types := list }}
+{{- if $pool }}
+{{- range (include "entrepot.scannerTypes" . | splitList ",") }}
+{{- if not (has . $pool) }}
+{{- $types = append $types . }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- join "," $types }}
+{{- end }}
+
+{{/* The number of in-process scan workers in the server pods. */}}
+{{- define "entrepot.serverScanWorkers" -}}
+{{- $workers := int .Values.scanning.workers }}
+{{- if .Values.scanning.worker.enabled }}
+{{- $workers = 0 }}
+{{- else if and (include "entrepot.poolTypes" .) (not (include "entrepot.serverScannerTypes" .)) }}
+{{- $workers = 0 }}
+{{- end }}
+{{- $workers }}
+{{- end }}

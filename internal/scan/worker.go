@@ -403,6 +403,9 @@ func (s *Service) reapTick(ctx context.Context) {
 	if _, err := s.ReapNow(ctx); err != nil && ctx.Err() == nil {
 		s.Logger.Error("reap scan jobs", "err", err)
 	}
+	if _, err := s.Store.PruneScanWorkers(ctx, workerPruneAfter); err != nil && ctx.Err() == nil {
+		s.Logger.Warn("prune scan workers", "err", err)
+	}
 }
 
 // ReapNow reclaims jobs whose lease (or webhook callback deadline) expired:

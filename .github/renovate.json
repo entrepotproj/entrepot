@@ -48,7 +48,17 @@
     {
       "matchFileNames": ["Dockerfile", "deploy/helm/**"],
       "matchUpdateTypes": ["minor", "patch", "digest"],
-      "groupName": "images and scanners"
+      "groupName": "images"
+    },
+    {
+      "description": "Each scanner gets its own PR and patch release, so it can be upgraded or held back on its own (it runs in its own worker image).",
+      "matchPackageNames": ["anchore/grype"],
+      "groupName": "grype"
+    },
+    {
+      "description": "Trivy's CLI (scanner images) and the chart's Trivy server move together: the client and server should match.",
+      "matchPackageNames": ["aquasecurity/trivy", "aquasec/trivy"],
+      "groupName": "trivy"
     },
     {
       "matchFileNames": ["deploy/compose/**"],

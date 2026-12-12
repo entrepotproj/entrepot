@@ -54,3 +54,29 @@ Only Entrepot's pods may connect to it (NetworkPolicy {{ include "entrepot.fulln
 
 Scans run in the {{ include "entrepot.fullname" . }}-scan-worker Deployment ({{ .Values.scanning.worker.replicaCount }} replica(s)).
 {{- end }}
+{{- if include "entrepot.poolTypes" . }}
+
+Scan worker pools:
+{{- range $name, $p := .Values.scanning.workerPools }}
+{{- if and $p $p.enabled }}
+  - {{ include "entrepot.fullname" $ }}-scan-worker-{{ $name }}: {{ join ", " $p.types }} ({{ $p.replicaCount }} replica(s), {{ $p.image.repository }}:{{ $p.image.tag | default $.Chart.AppVersion }})
+{{- end }}
+{{- end }}
+{{- $server := include "entrepot.serverScannerTypes" . | splitList "," | compact }}
+{{- if and $server (gt (int (include "entrepot.serverScanWorkers" .)) 0) }}
+  - the server pods' own workers: {{ join ", " $server }}
+{{- range (list "trivy" "grype") }}
+{{- if has . $server }}
+
+WARNING: {{ . }} jobs run in the server pods, whose image has no {{ . }} CLI.
+Enable scanning.workerPools.{{ . }}, or don't use {{ . }} scanners.
+{{- end }}
+{{- end }}
+{{- else if $server }}
+
+WARNING: no workers take {{ join ", " $server }} jobs (scanning.workers is 0):
+scanners of those types stay queued.
+{{- end }}
+
+See which versions run where under Administration → Scanners (Scan workers).
+{{- end }}

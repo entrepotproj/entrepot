@@ -15,6 +15,9 @@ const (
 	// ChannelScanJobs signals that scan jobs were queued (or moved to the
 	// front of the queue).
 	ChannelScanJobs = "entrepot_scan_jobs"
+	// ChannelScanProbe carries a scanner name: scan workers that take its
+	// type check its CLI version again and record it (the scanner test).
+	ChannelScanProbe = "entrepot_scan_probe"
 )
 
 // Notify sends a Postgres notification.

@@ -88,10 +88,21 @@ export const qk2 = {
   signingKey: (repo: string) => ['signing-key', repo] as const,
   componentScans: (id: string) => ['component-scans', id] as const,
   componentReleases: ['component-releases'] as const,
+  scanWorkers: ['scan-workers'] as const,
 };
 
 export function useScanners(enabled = true) {
   return useQuery({ queryKey: qk2.scanners, queryFn: () => unwrap(api.GET('/scanners')), enabled });
+}
+
+// Running scan workers; registrations are renewed every 30s.
+export function useScanWorkers(enabled = true) {
+  return useQuery({
+    queryKey: qk2.scanWorkers,
+    queryFn: () => unwrap(api.GET('/scan-workers')),
+    enabled,
+    refetchInterval: 30_000,
+  });
 }
 
 export function useWaivers(enabled = true) {

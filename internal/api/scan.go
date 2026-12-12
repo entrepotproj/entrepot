@@ -282,6 +282,7 @@ func (s *Server) CreateScanner(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r, "scanner.create", out.Name, map[string]any{"type": out.Type, "enabled": out.Enabled})
 	s.Scan.ForgetScanners()
+	s.Scan.ProbeWorkers(r.Context(), out)
 	httpx.WriteJSON(w, http.StatusCreated, scannerToAPI(out))
 }
 
@@ -329,6 +330,7 @@ func (s *Server) UpdateScanner(w http.ResponseWriter, r *http.Request, name stri
 	}
 	s.audit(r, "scanner.update", out.Name, map[string]any{"type": out.Type, "enabled": out.Enabled})
 	s.Scan.ForgetScanners()
+	s.Scan.ProbeWorkers(r.Context(), out)
 	httpx.WriteJSON(w, http.StatusOK, scannerToAPI(out))
 }
 

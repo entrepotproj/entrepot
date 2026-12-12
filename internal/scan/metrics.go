@@ -9,8 +9,9 @@ import (
 	"github.com/entrepotproj/entrepot/internal/scan/drivers"
 )
 
-// Scan metrics, for the scans this process runs itself (every type but
-// webhook, whose results arrive by callback).
+// Scan metrics. The counters and histogram cover the scans this process
+// runs itself (every type but webhook, whose results arrive by callback);
+// the queue gauges are read from the database by the server.
 var (
 	scanJobs = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "entrepot_scan_jobs_total",
@@ -25,6 +26,14 @@ var (
 		Name: "entrepot_scan_files_total",
 		Help: "Files and Docker layers checked by file scanners (MetaDefender, ClamAV), by scanner and source: scanned (sent to the scanner) or cached (an earlier verdict for the same content reused).",
 	}, []string{"scanner", "source"})
+	scanQueued = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "entrepot_scan_jobs_queued",
+		Help: "Scan jobs ready to run and not yet taken by a worker, by enabled scanner. Exported by the server (every replica reports the same value).",
+	}, []string{"scanner"})
+	scanQueueOldest = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "entrepot_scan_jobs_oldest_queued_seconds",
+		Help: "How long the oldest ready scan job of an enabled scanner has been waiting for a worker (0 when none). Exported by the server.",
+	}, []string{"scanner"})
 	scanSignatures = promauto.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "entrepot_scan_signatures_timestamp_seconds",
 		Help: "When the signatures a scanner used for its last scan or test in this process were published, as a Unix time (ClamAV). Alert on time() minus this.",

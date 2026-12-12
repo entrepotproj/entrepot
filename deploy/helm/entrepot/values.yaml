@@ -84,12 +84,15 @@ secrets:
 # Vulnerability scanning. Scanners themselves are configured through the API/UI
 # (Administration → Scanners); this section controls where they run.
 scanning:
-  # Scan workers inside the server pods. Needs the trivy/grype CLIs in the
-  # image (use the scanner image) or only webhook / trivy-server scanners.
+  # Scan workers inside the server pods. The server image has no scanner
+  # CLIs, so they suit webhook, MetaDefender and ClamAV scanners; run trivy
+  # and grype in worker pools (below). With worker pools they take only the
+  # types no enabled pool takes, and are off when the pools take every type.
   workers: 2
   jobTimeout: 15m
-  # A separate Deployment running `entrepot scan-worker` with trivy and grype
-  # installed. When enabled, in-process workers are disabled.
+  # A single Deployment running `entrepot scan-worker` with trivy and grype
+  # installed, taking every scanner type. When enabled, in-process workers
+  # are disabled. workerPools (below) replace it: enable one or the other.
   worker:
     enabled: false
     replicaCount: 1
@@ -103,6 +106,60 @@ scanning:
     cache:
       size: 5Gi
       storageClass: ""
+  # Worker pools: one Deployment per pool, `<release>-entrepot-scan-worker-<pool>`,
+  # whose workers take only the jobs of the pool's scanner types, from an
+  # image with only what they need. Each scanner is then scaled, upgraded
+  # and rolled back on its own: set a pool's image.tag to pin or upgrade
+  # it. Each scanner type may be in one enabled pool; types no pool takes
+  # run in the server pods. More pools can be added under other names.
+  workerPools:
+    grype:
+      enabled: false
+      types: [grype]
+      replicaCount: 1
+      workers: 2
+      image:
+        repository: ghcr.io/entrepotproj/entrepot-scanner-grype
+        tag: ""
+      resources:
+        requests: {cpu: 250m, memory: 512Mi}
+        limits: {memory: 2Gi}
+      # Grype's vulnerability database (an emptyDir when size is "").
+      cache:
+        size: 5Gi
+        storageClass: ""
+    trivy:
+      enabled: false
+      types: [trivy]
+      replicaCount: 1
+      workers: 2
+      image:
+        repository: ghcr.io/entrepotproj/entrepot-scanner-trivy
+        tag: ""
+      resources:
+        requests: {cpu: 250m, memory: 512Mi}
+        limits: {memory: 2Gi}
+      # Trivy's vulnerability database, unless the trivy scanner uses
+      # trivyServer (an emptyDir when size is "").
+      cache:
+        size: 5Gi
+        storageClass: ""
+    # The scanners that call a service (ClamAV, MetaDefender, webhook), off
+    # the server pods. Their scans mostly wait on the service.
+    files:
+      enabled: false
+      types: [clamav, metadefender, webhook]
+      replicaCount: 1
+      workers: 4
+      image:
+        repository: ghcr.io/entrepotproj/entrepot
+        tag: ""
+      resources:
+        requests: {cpu: 100m, memory: 128Mi}
+        limits: {memory: 512Mi}
+      cache:
+        size: ""
+        storageClass: ""
   # A Trivy server (client/server mode) so the vulnerability DB is
   # downloaded once. Point a trivy scanner's serverUrl at
   # http://<release>-entrepot-trivy:4954 (see NOTES).

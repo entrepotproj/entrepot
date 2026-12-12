@@ -1,7 +1,7 @@
 {{- $fullname := include "entrepot.fullname" . }}
 {{- $rwo := eq (include "entrepot.hasRWO" .) "true" }}
-{{- if and $rwo (or (gt (int .Values.replicaCount) 1) .Values.autoscaling.enabled .Values.scanning.worker.enabled) }}
-{{- fail "a ReadWriteOnce (e.g. EBS) blob store volume cannot be shared by several replicas; use ReadWriteMany (EFS) or S3, or replicaCount: 1 without a separate scan worker" }}
+{{- if and $rwo (or (gt (int .Values.replicaCount) 1) .Values.autoscaling.enabled .Values.scanning.worker.enabled (include "entrepot.poolTypes" .)) }}
+{{- fail "a ReadWriteOnce (e.g. EBS) blob store volume cannot be shared by several replicas; use ReadWriteMany (EFS) or S3, or replicaCount: 1 without separate scan workers (scanning.worker or scanning.workerPools)" }}
 {{- end }}
 apiVersion: apps/v1
 kind: Deployment

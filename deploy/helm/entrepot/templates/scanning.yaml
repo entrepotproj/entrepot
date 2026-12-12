@@ -1,80 +1,37 @@
 {{- $fullname := include "entrepot.fullname" . }}
+{{- $poolTypes := include "entrepot.poolTypes" . }}
 {{- if .Values.scanning.worker.enabled }}
-{{- $w := .Values.scanning.worker }}
-apiVersion: apps/v1
-kind: Deployment
+{{ include "entrepot.scanWorker" (dict "root" . "name" (printf "%s-scan-worker" $fullname) "component" "scan-worker" "w" .Values.scanning.worker) }}
+---
+{{- end }}
+{{- range $name, $p := .Values.scanning.workerPools }}
+{{- if and $p $p.enabled }}
+{{ include "entrepot.scanWorker" (dict "root" $ "name" (printf "%s-scan-worker-%s" $fullname $name) "component" "scan-worker-pool" "pool" $name "types" $p.types "w" $p) }}
+---
+{{- end }}
+{{- end }}
+{{- if and .Values.metrics.serviceMonitor.enabled (or .Values.scanning.worker.enabled $poolTypes) }}
+# The scan metrics of the scan-worker pods (the server's are scraped
+# through its Service by the ServiceMonitor).
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
 metadata:
-  name: {{ $fullname }}-scan-worker
+  name: {{ $fullname }}-scan-workers
   labels:
     {{- include "entrepot.labels" . | nindent 4 }}
-    app.kubernetes.io/component: scan-worker
+    {{- with .Values.metrics.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
 spec:
-  replicas: {{ $w.replicaCount }}
   selector:
     matchLabels:
       {{- include "entrepot.selectorLabels" . | nindent 6 }}
-      app.kubernetes.io/component: scan-worker
-  template:
-    metadata:
-      annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
-      labels:
-        {{- include "entrepot.selectorLabels" . | nindent 8 }}
-        app.kubernetes.io/component: scan-worker
-    spec:
-      serviceAccountName: {{ include "entrepot.serviceAccountName" . }}
-      {{- with .Values.imagePullSecrets }}
-      imagePullSecrets:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
-      securityContext:
-        {{- toYaml .Values.podSecurityContext | nindent 8 }}
-      containers:
-        - name: scan-worker
-          image: "{{ $w.image.repository }}:{{ $w.image.tag | default .Chart.AppVersion }}"
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args: ["scan-worker", "-config", "/etc/entrepot/config.yaml"]
-          securityContext:
-            {{- toYaml .Values.securityContext | nindent 12 }}
-          env:
-            {{- include "entrepot.env" . | nindent 12 }}
-            - name: ENTREPOT_SCAN_WORKERS
-              value: {{ $w.workers | quote }}
-            - name: TRIVY_CACHE_DIR
-              value: /cache/trivy
-            - name: GRYPE_DB_CACHE_DIR
-              value: /cache/grype
-          resources:
-            {{- toYaml $w.resources | nindent 12 }}
-          volumeMounts:
-            {{- include "entrepot.volumeMounts" . | nindent 12 }}
-            - name: scanner-cache
-              mountPath: /cache
-      volumes:
-        {{- include "entrepot.volumes" . | nindent 8 }}
-        - name: scanner-cache
-          {{- if $w.cache.size }}
-          ephemeral:
-            volumeClaimTemplate:
-              spec:
-                accessModes: [ReadWriteOnce]
-                {{- with $w.cache.storageClass }}
-                storageClassName: {{ . }}
-                {{- end }}
-                resources:
-                  requests:
-                    storage: {{ $w.cache.size }}
-          {{- else }}
-          emptyDir: {}
-          {{- end }}
-      {{- with .Values.nodeSelector }}
-      nodeSelector:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- with .Values.tolerations }}
-      tolerations:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+    matchExpressions:
+      - {key: app.kubernetes.io/component, operator: In, values: [scan-worker, scan-worker-pool]}
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: {{ .Values.metrics.serviceMonitor.interval }}
 ---
 {{- end }}
 {{- if .Values.scanning.trivyServer.enabled }}
@@ -299,8 +256,9 @@ spec:
   {{- end }}
 {{- if $c.networkPolicy.enabled }}
 ---
-# clamav-rest has no authentication: only Entrepot (server and scan-worker
-# pods of this release) and the configured extra peers may connect.
+# clamav-rest has no authentication: only Entrepot (server, scan-worker and
+# worker pool pods of this release) and the configured extra peers may
+# connect.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -320,7 +278,7 @@ spec:
             matchLabels:
               {{- include "entrepot.selectorLabels" . | nindent 14 }}
             matchExpressions:
-              - {key: app.kubernetes.io/component, operator: In, values: [server, scan-worker]}
+              - {key: app.kubernetes.io/component, operator: In, values: [server, scan-worker, scan-worker-pool]}
         {{- with $c.networkPolicy.extraFrom }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

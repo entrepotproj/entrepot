@@ -16,7 +16,7 @@ commit status and an MR note.
 ## Scanners
 
 Scanners are configured in the UI (*Administration → Scanners*) or with the
-API. A scanner is one of four types:
+API. A scanner is one of five types:
 
 | Type | How it runs | Best for |
 |---|---|---|
@@ -41,20 +41,91 @@ while a repository still uses it (`409`).
 
 ### Where scans run
 
+Scan jobs run in **scan workers**: goroutines in the server process, or in
+separate `entrepot scan-worker` processes that run only the scan pipeline.
+
 * **In-process.** The default is `scan.workers: 2`. The default server image is
-  distroless and has no scanner CLIs, so in-process workers only suit `webhook`
-  scanners, or `trivy` with the CLI added to the image.
-* **Separate workers.** `entrepot scan-worker` runs only the pipeline. The
-  `scanner` image target bundles checksum-verified `trivy` and `grype`
-  binaries. The Helm chart deploys it with `scanning.worker.enabled: true`
-  and, optionally, a shared Trivy server with `scanning.trivyServer.enabled:
-  true`. In-process workers are then switched off.
+  distroless and has no scanner CLIs, so in-process workers only suit the
+  `webhook`, `metadefender` and `clamav` types, which call a service, or
+  `trivy` with the CLI added to the image.
+* **Worker pools (recommended).** A pool is a set of `scan-worker` processes
+  that take only some scanner types (`scan.scannerTypes`, empty for every
+  type). Each scanner CLI has its own image, with only that tool:
+
+  | Image | Has | Takes by default |
+  |---|---|---|
+  | `ghcr.io/entrepotproj/entrepot-scanner-grype` | `grype` | `grype` jobs |
+  | `ghcr.io/entrepotproj/entrepot-scanner-trivy` | `trivy` | `trivy` jobs |
+  | `ghcr.io/entrepotproj/entrepot-scanner` | both | every type |
+  | `ghcr.io/entrepotproj/entrepot` (`scan-worker` command) | neither | every type: set `ENTREPOT_SCAN_SCANNERTYPES=clamav,metadefender,webhook` |
+
+  So Grype and Trivy are scaled, given resources, upgraded and rolled back
+  separately. In the Helm chart, enable `scanning.workerPools.grype`,
+  `.trivy` and `.files` (the HTTP types); the server pods then take only the
+  types no pool takes, and none when every type has a pool. See
+  `deploy/helm/entrepot/examples/scanning-pools.yaml`.
+* **One worker for every type.** `scanning.worker.enabled: true` deploys the
+  combined `entrepot-scanner` image, as before 1.9.0. Enable it or the
+  pools, not both.
+
+A shared Trivy server (`scanning.trivyServer.enabled: true`) keeps Trivy's
+vulnerability database in one place, for any of these.
 
 Jobs live in a Postgres table. Workers claim them with
-`FOR UPDATE SKIP LOCKED` and hold a lease, which they extend with a heartbeat.
-Expired leases are reclaimed, and failures are retried with exponential
-backoff (up to three attempts by default). Any number of workers can run on
-any number of replicas.
+`FOR UPDATE SKIP LOCKED`, only for the scanner types they take, and hold a
+lease, which they extend with a heartbeat. Expired leases are reclaimed, and
+failures are retried with exponential backoff (up to three attempts by
+default). Any number of workers can run on any number of replicas. A job
+whose type no running worker takes stays queued: the Scanners page shows
+**No worker** for that scanner, the server logs a warning (at most hourly)
+once its jobs have waited 5 minutes, and `entrepot_scan_jobs_oldest_queued_seconds`
+grows (see [Metrics](#metrics)).
+
+**Scan workers table.** Every process with workers registers itself, and
+*Administration → Scanners* (or `GET /api/v1/scan-workers`, admins only)
+lists the live ones: host, concurrent scans, the scanner types it takes, the
+Grype and Trivy versions (and vulnerability database) it runs, its Entrepot
+version and when it was last seen. The versions are read at startup, every
+15 minutes and when a scanner is saved. The **Workers** column shows, per
+scanner, how many workers take its jobs and the versions they run.
+
+**Test** (`POST /api/v1/scanners/{name}/test`) runs Grype or Trivy where its
+scans run: in the server process when it takes the type, otherwise on every
+live worker that does, waiting up to 20 seconds for their answers, e.g.
+`grype 0.122.1 on 2 scan workers`. During a rollout each version is listed, and
+workers that fail are named with their error. With no worker for the type,
+the test fails: `No running scan worker takes grype jobs: its scans stay
+queued.` Webhook, MetaDefender and ClamAV tests call the service from the
+server.
+
+### Upgrading one scanner
+
+Each release publishes the scanner images with the Grype and Trivy versions
+it was tested with, and Renovate proposes each scanner's update separately.
+To run another version of one scanner without changing the rest:
+
+* **Pin or roll back one pool** to an earlier Entrepot release's image:
+
+  ```yaml
+  scanning:
+    workerPools:
+      trivy:
+        image: {repository: ghcr.io/entrepotproj/entrepot-scanner-trivy, tag: "1.9.0"}
+  ```
+
+  Use an image from 1.9.0 or later: earlier scan workers don't filter by
+  type and would take every job. The Scan workers table shows each
+  worker's Entrepot version.
+* **Build your own** with another scanner version (checksums are verified
+  against the scanner's release):
+
+  ```bash
+  docker build --target scanner-grype --build-arg GRYPE_VERSION=0.123.0 -t my/entrepot-scanner-grype .
+  ```
+
+  and set the pool's `image.repository` and `image.tag`. Check the result
+  with the scanner's **Test** button, which reports the versions the pool
+  runs.
 
 ## What gets scanned
 
@@ -386,7 +457,11 @@ Feedback is best effort. Errors are logged and never fail a scan.
 
 ## Metrics
 
-Each process (server or scan worker) exports these on `/metrics`:
+Each process exports these on `/metrics`: the server on its HTTP port, and
+`entrepot scan-worker` on its health address (`-health-addr`, port 8081 in
+the Helm chart, which creates a PodMonitor for the workers with
+`metrics.serviceMonitor.enabled`). Scan counters come from the process that
+ran the scan:
 
 | Metric | Labels | |
 |---|---|---|
@@ -396,6 +471,8 @@ Each process (server or scan worker) exports these on `/metrics`:
 | `entrepot_scan_signatures_timestamp_seconds` | `scanner` | when the signatures used for the scanner's last scan or test were published, as a Unix time (ClamAV) |
 | `entrepot_scan_hold_duration_seconds` | `outcome` | how long downloads were held for a verdict: `served`, `blocked`, `timeout`, `cancelled`, `refused` |
 | `entrepot_scan_holds_active` | | downloads held now |
+| `entrepot_scan_jobs_queued` | `scanner` | jobs ready to run and not claimed (server processes; every replica reports the same value) |
+| `entrepot_scan_jobs_oldest_queued_seconds` | `scanner` | how long the oldest of those has waited (server processes) |
 
 For example, as Prometheus alerts:
 
@@ -405,7 +482,14 @@ For example, as Prometheus alerts:
   for: 30m
 - alert: EntrepotClamAVSignaturesOld
   expr: time() - max by (scanner) (entrepot_scan_signatures_timestamp_seconds) > 48 * 3600
+# No worker takes the scanner's jobs, or its workers can't keep up.
+- alert: EntrepotScansWaiting
+  expr: max by (scanner) (entrepot_scan_jobs_oldest_queued_seconds) > 600
+  for: 5m
 ```
+
+Use `max` (not `sum`) for the queue gauges, since every server replica
+reports them.
 
 The signatures timestamp is set when a scan or the scanner test runs, so it
 can't show signatures that were updated since. Combine it with the

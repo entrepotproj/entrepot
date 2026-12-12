@@ -1,9 +1,13 @@
 # syntax=docker/dockerfile:1.7
 #
 # Targets:
-#   (default)  distroless image with the entrepot server
-#   scanner    Debian-based image with trivy and grype, for `entrepot scan-worker`
-#              docker build --target scanner -t entrepot-scanner .
+#   (default)      distroless image with the entrepot server
+#   scanner        Debian-based image with trivy and grype, for `entrepot scan-worker`
+#                  docker build --target scanner -t entrepot-scanner .
+#   scanner-grype  the same with grype only; its workers take only grype jobs
+#   scanner-trivy  the same with trivy only; its workers take only trivy jobs
+#                  (a pool per scanner, so each is upgraded on its own; another
+#                  version: --build-arg GRYPE_VERSION=… or TRIVY_VERSION=…)
 
 # The UI, the Go binary and the scanner CLI downloads are built on the build
 # machine's platform ($BUILDPLATFORM) and cross-compiled, so multi-platform
@@ -74,6 +78,27 @@ ENV TRIVY_CACHE_DIR=/cache/trivy GRYPE_DB_CACHE_DIR=/cache/grype
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/entrepot"]
 CMD ["scan-worker"]
+
+# --- Single-scanner worker images ---------------------------------------------
+# The workers take only their scanner's jobs (scan.scannerTypes); the other
+# scanner types need workers of their own.
+FROM debian:bookworm-slim AS scanner-base
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --uid 65532 --create-home --home-dir /home/nonroot nonroot \
+ && mkdir -p /data /cache && chown 65532:65532 /data /cache
+COPY --from=build /out/entrepot /usr/local/bin/entrepot
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/entrepot"]
+CMD ["scan-worker"]
+
+FROM scanner-base AS scanner-grype
+COPY --from=tools /usr/local/bin/grype /usr/local/bin/
+ENV GRYPE_DB_CACHE_DIR=/cache/grype ENTREPOT_SCAN_SCANNERTYPES=grype
+
+FROM scanner-base AS scanner-trivy
+COPY --from=tools /usr/local/bin/trivy /usr/local/bin/
+ENV TRIVY_CACHE_DIR=/cache/trivy ENTREPOT_SCAN_SCANNERTYPES=trivy
 
 # --- Runtime (default) --------------------------------------------------------
 FROM gcr.io/distroless/static-debian12:nonroot

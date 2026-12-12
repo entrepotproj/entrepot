@@ -45,6 +45,7 @@ export type Waiver = Schemas['Waiver'];
 export type WaiverInput = Schemas['WaiverInput'];
 export type ComponentRelease = Schemas['ComponentRelease'];
 export type ComponentReleaseInput = Schemas['ComponentReleaseInput'];
+export type ScanWorker = Schemas['ScanWorker'];
 export type CleanupCriteria = Schemas['CleanupCriteria'];
 export type CleanupPolicy = Schemas['CleanupPolicy'];
 export type CleanupPolicyInput = Schemas['CleanupPolicyInput'];

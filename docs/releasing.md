@@ -12,7 +12,8 @@ release, it:
 1. works out the next version and pushes the tag `vX.Y.Z`;
 2. creates the GitHub release, with notes generated from the commits;
 3. builds and pushes the server and scanner images
-   (`ghcr.io/entrepotproj/entrepot`, `…/entrepot-scanner`) as `X.Y.Z`, `X.Y`
+   (`ghcr.io/entrepotproj/entrepot`, `…/entrepot-scanner`,
+   `…/entrepot-scanner-grype`, `…/entrepot-scanner-trivy`) as `X.Y.Z`, `X.Y`
    and `latest`;
 4. packages the Helm chart as `X.Y.Z`, pushes it to
    `oci://ghcr.io/entrepotproj/charts` and attaches it to the release.
@@ -65,5 +66,6 @@ which must be installed on the repository.
   push releases everything since the last tag.
 * The images and the chart must be public on GHCR for anonymous `docker pull`
   and `helm install` (and for the provider's acceptance tests): in the
-  organisation's **Packages**, open `entrepot`, `entrepot-scanner` and
-  `charts/entrepot`, then **Package settings → Change visibility → Public**.
+  organisation's **Packages**, open `entrepot`, `entrepot-scanner`,
+  `entrepot-scanner-grype`, `entrepot-scanner-trivy` and `charts/entrepot`
+  (a new package may start private), then **Package settings → Change visibility → Public**.

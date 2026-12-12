@@ -1475,6 +1475,38 @@ type ScanSettingsSeverityThreshold string
 // ScanState defines model for ScanState.
 type ScanState string
 
+// ScanWorker A process running scan workers (the server with in-process workers, or `entrepot scan-worker`), seen within the last two minutes.
+type ScanWorker struct {
+	EntrepotVersion string `json:"entrepotVersion"`
+
+	// Host Host name (the pod name in Kubernetes)
+	Host string `json:"host"`
+	Id   string `json:"id"`
+
+	// ScannerTypes The scanner types whose jobs it takes (scan.scannerTypes); absent: every type
+	ScannerTypes *[]ScannerType `json:"scannerTypes,omitempty"`
+
+	// Scanners What its scanner CLIs reported, for the enabled trivy and grype scanners whose type it takes
+	Scanners  []ScanWorkerScanner `json:"scanners"`
+	SeenAt    time.Time           `json:"seenAt"`
+	StartedAt time.Time           `json:"startedAt"`
+
+	// Workers Concurrent scans it runs
+	Workers int `json:"workers"`
+}
+
+// ScanWorkerScanner defines model for ScanWorkerScanner.
+type ScanWorkerScanner struct {
+	// DbVersion The vulnerability database the CLI reported (Trivy)
+	DbVersion *string `json:"dbVersion,omitempty"`
+
+	// Error Why the CLI could not be run
+	Error    *string   `json:"error,omitempty"`
+	Name     string    `json:"name"`
+	ProbedAt time.Time `json:"probedAt"`
+	Version  *string   `json:"version,omitempty"`
+}
+
 // ScannedFile defines model for ScannedFile.
 type ScannedFile struct {
 	// Cached An earlier analysis of the same content was reused
@@ -2494,6 +2526,11 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /scan-jobs/{id}/result (the `SubmitScanJobResult` operationId).
 	SubmitScanJobResult(ctx context.Context, id ID, params *SubmitScanJobResultParams, body SubmitScanJobResultJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListScanWorkers Running scan worker processes, the scanner types they take and the scanner versions they found
+	//
+	// Corresponds with GET /scan-workers (the `ListScanWorkers` operationId).
+	ListScanWorkers(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListScanners performs a GET /scanners (the `ListScanners` operationId) request.
 	ListScanners(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -3817,6 +3854,21 @@ func (c *Client) SubmitScanJobResultWithBody(ctx context.Context, id ID, params 
 // Corresponds with POST /scan-jobs/{id}/result (the `SubmitScanJobResult` operationId).
 func (c *Client) SubmitScanJobResult(ctx context.Context, id ID, params *SubmitScanJobResultParams, body SubmitScanJobResultJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSubmitScanJobResultRequest(c.Server, id, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListScanWorkers Running scan worker processes, the scanner types they take and the scanner versions they found
+//
+// Corresponds with GET /scan-workers (the `ListScanWorkers` operationId).
+func (c *Client) ListScanWorkers(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListScanWorkersRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -7117,6 +7169,33 @@ func NewSubmitScanJobResultRequestWithBody(server string, id ID, params *SubmitS
 	return req, nil
 }
 
+// NewListScanWorkersRequest constructs an http.Request for the ListScanWorkers method
+func NewListScanWorkersRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/scan-workers")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListScannersRequest constructs an http.Request for the ListScanners method
 func NewListScannersRequest(server string) (*http.Request, error) {
 	var err error
@@ -8636,6 +8715,13 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /scan-jobs/{id}/result (the `SubmitScanJobResult` operationId).
 	SubmitScanJobResultWithResponse(ctx context.Context, id ID, params *SubmitScanJobResultParams, body SubmitScanJobResultJSONRequestBody, reqEditors ...RequestEditorFn) (*SubmitScanJobResultResponse, error)
+
+	// ListScanWorkersWithResponse Running scan worker processes, the scanner types they take and the scanner versions they found
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /scan-workers (the `ListScanWorkers` operationId).
+	ListScanWorkersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListScanWorkersResponse, error)
 
 	// ListScannersWithResponse performs a GET /scanners (the `ListScanners` operationId) request.
 	//
@@ -11737,6 +11823,54 @@ func (r SubmitScanJobResultResponse) ContentType() string {
 	return ""
 }
 
+type ListScanWorkersResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *[]ScanWorker
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListScanWorkersResponse) GetJSON200() *[]ScanWorker {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListScanWorkersResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListScanWorkersResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListScanWorkersResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListScanWorkersResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListScanWorkersResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListScannersResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -13847,6 +13981,19 @@ func (c *ClientWithResponses) SubmitScanJobResultWithResponse(ctx context.Contex
 		return nil, err
 	}
 	return ParseSubmitScanJobResultResponse(rsp)
+}
+
+// ListScanWorkersWithResponse Running scan worker processes, the scanner types they take and the scanner versions they found
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /scan-workers (the `ListScanWorkers` operationId).
+func (c *ClientWithResponses) ListScanWorkersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListScanWorkersResponse, error) {
+	rsp, err := c.ListScanWorkers(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListScanWorkersResponse(rsp)
 }
 
 // ListScannersWithResponse performs a GET /scanners (the `ListScanners` operationId) request.
@@ -16213,6 +16360,39 @@ func ParseSubmitScanJobResultResponse(rsp *http.Response) (*SubmitScanJobResultR
 	switch {
 	case rsp.StatusCode == 204:
 		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListScanWorkersResponse parses an HTTP response from a ListScanWorkersWithResponse call
+func ParseListScanWorkersResponse(rsp *http.Response) (*ListScanWorkersResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListScanWorkersResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []ScanWorker
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Error
