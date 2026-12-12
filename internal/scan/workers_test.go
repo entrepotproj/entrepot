@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/entrepotproj/entrepot/internal/config"
+	"github.com/entrepotproj/entrepot/internal/store"
 	"github.com/entrepotproj/entrepot/internal/testutil"
 )
 
@@ -248,24 +249,34 @@ func waitRegistered(t *testing.T, inst *testutil.Instance, n int) {
 }
 
 // Registrations not renewed for two minutes don't count and are pruned
-// after an hour; a worker whose row was pruned registers again.
+// after an hour. The rows are written here, not by running workers, which
+// renew their own (a worker's first probes land just after it registers).
 func TestStaleScanWorkers(t *testing.T) {
 	web := newInst(t, func(c *config.Config) { c.Scan.Workers = 0 })
-	startPool(t, web, "grype")
-	waitRegistered(t, web, 1)
-	exec := func(q string) {
-		t.Helper()
-		if _, err := web.App.Pool.Exec(context.Background(), q); err != nil {
+	ctx := context.Background()
+	for _, id := range []string{"fresh", "stale"} {
+		if err := web.App.Store.RegisterScanWorker(ctx, &store.ScanWorker{ID: id, Host: "h-" + id,
+			EntrepotVersion: "1.9.0-test", ScannerTypes: []string{"grype"}, Workers: 1}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	exec(`UPDATE scan_workers SET seen_at = now() - interval '3 minutes'`)
-	if ws := scanWorkers(t, web); len(ws) != 0 {
-		t.Fatalf("stale worker listed: %+v", ws)
+	exec := func(q string) {
+		t.Helper()
+		if _, err := web.App.Pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
 	}
-	exec(`UPDATE scan_workers SET seen_at = now() - interval '2 hours'`)
-	if n, err := web.App.Store.PruneScanWorkers(context.Background(), time.Hour); err != nil || n != 1 {
+	exec(`UPDATE scan_workers SET seen_at = now() - interval '3 minutes' WHERE id = 'stale'`)
+	if ws := scanWorkers(t, web); len(ws) != 1 || ws[0].ID != "fresh" {
+		t.Fatalf("want only the fresh worker listed: %+v", ws)
+	}
+	exec(`UPDATE scan_workers SET seen_at = now() - interval '2 hours' WHERE id = 'stale'`)
+	if n, err := web.App.Store.PruneScanWorkers(ctx, time.Hour); err != nil || n != 1 {
 		t.Fatalf("prune: %d %v", n, err)
+	}
+	var left []string
+	if err := web.App.Pool.QueryRow(ctx, `SELECT array_agg(id) FROM scan_workers`).Scan(&left); err != nil || len(left) != 1 || left[0] != "fresh" {
+		t.Fatalf("after prune: %v %v", left, err)
 	}
 }
 
