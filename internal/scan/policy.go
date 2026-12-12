@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -230,7 +231,7 @@ func threatReason(comp *store.Component, f Finding, more int) string {
 	if more > 0 {
 		msg += fmt.Sprintf(" and %d more", more)
 	}
-	msg += " — downloads are blocked; only a waiver for this exact finding releases it"
+	msg += " — downloads are blocked until an administrator waives this exact finding or releases the component"
 	if f.URL != "" {
 		msg += " (report: " + f.URL + ")"
 	}
@@ -282,10 +283,7 @@ func (s *Service) Evaluate(ctx context.Context, componentID string) (*Verdict, *
 		comp.ScanState, comp.Quarantined, comp.ScannedAt = v.State, v.Quarantined, v.ScannedAt
 		s.holds.signal(comp.ID)
 	}
-	s.mu.Lock()
-	delete(s.reasons, comp.ID)
-	delete(s.reasons, "recheck:"+comp.ID)
-	s.mu.Unlock()
+	s.forget(comp.ID)
 	return v, comp, rp, nil
 }
 
@@ -313,6 +311,38 @@ func (s *Service) ReevaluateVulns(ctx context.Context, vulnIDs []string) int {
 		}
 	}
 	return len(ids)
+}
+
+// ReleaseComponent releases a component's current content: scanning does
+// not block its downloads while the release applies (until it expires or
+// the content changes). Downloads held for the component decide again now.
+func (s *Service) ReleaseComponent(ctx context.Context, componentID, reason string, expiresAt *time.Time, by string) (*store.ComponentRelease, error) {
+	x, err := s.Store.ReleaseComponent(ctx, componentID, reason, expiresAt, by)
+	if err != nil {
+		return nil, err
+	}
+	s.forget(componentID)
+	s.holds.signal(componentID)
+	return x, nil
+}
+
+// RevokeRelease deletes a component's release; its downloads are gated
+// again.
+func (s *Service) RevokeRelease(ctx context.Context, componentID string) (*store.ComponentRelease, error) {
+	x, err := s.Store.RevokeComponentRelease(ctx, componentID)
+	if err != nil {
+		return nil, err
+	}
+	s.forget(componentID)
+	return x, nil
+}
+
+// forget drops the cached block reasons of a component.
+func (s *Service) forget(componentID string) {
+	s.mu.Lock()
+	delete(s.reasons, componentID)
+	delete(s.reasons, "recheck:"+componentID)
+	s.mu.Unlock()
 }
 
 // ComponentVerdict computes a component's current verdict (for the API).
@@ -393,6 +423,17 @@ func (s *Service) gate(ctx context.Context, rp *repo.Repository, a *store.Asset)
 		}
 		statuses = append(qs, s.unscannedPlatform(ctx, rp, image, a.Digest)...)
 	default:
+		return repo.GateDecision{}, nil
+	}
+	// Components an administrator released are not gated (they are still
+	// scanned: content stored before scanning was enabled is queued).
+	statuses = slices.DeleteFunc(statuses, func(q *store.QuarantineStatus) bool {
+		if q.Released && q.ScanState == "unscanned" {
+			s.scanUnscanned(ctx, sc, q)
+		}
+		return q.Released
+	})
+	if len(statuses) == 0 {
 		return repo.GateDecision{}, nil
 	}
 	for _, q := range statuses {

@@ -87,6 +87,7 @@ export const qk2 = {
   routingRules: ['routing-rules'] as const,
   signingKey: (repo: string) => ['signing-key', repo] as const,
   componentScans: (id: string) => ['component-scans', id] as const,
+  componentReleases: ['component-releases'] as const,
 };
 
 export function useScanners(enabled = true) {
@@ -95,6 +96,14 @@ export function useScanners(enabled = true) {
 
 export function useWaivers(enabled = true) {
   return useQuery({ queryKey: qk2.waivers, queryFn: () => unwrap(api.GET('/waivers')), enabled });
+}
+
+export function useComponentReleases(enabled = true) {
+  return useQuery({
+    queryKey: qk2.componentReleases,
+    queryFn: () => unwrap(api.GET('/component-releases')),
+    enabled,
+  });
 }
 
 export function useCleanupPolicies(enabled = true) {

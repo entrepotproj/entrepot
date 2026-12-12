@@ -681,6 +681,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/components/{id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Release a component (admin)
+         * @description Scanning stops blocking downloads of this component, whatever its
+         *     scan state (quarantined, failed, pending or not scanned yet), until
+         *     the release expires or the component's content changes. Scans still
+         *     run and their results are recorded. Replaces an earlier release of
+         *     the component. Requires an administrator; audited.
+         */
+        put: operations["releaseComponent"];
+        post?: never;
+        /**
+         * Revoke a component's release (admin)
+         * @description Downloads of the component are gated by scanning again. Requires an administrator; audited.
+         */
+        delete: operations["revokeComponentRelease"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/component-releases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Released components, newest first (admin)
+         * @description Includes releases that no longer apply (expired, or the content changed) until they are revoked or replaced.
+         */
+        get: operations["listComponentReleases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scan-jobs": {
         parameters: {
             query?: never;
@@ -1582,6 +1632,34 @@ export interface components {
             results: components["schemas"]["ScanResult"][];
             /** @description Recent jobs */
             jobs: components["schemas"]["ScanJob"][];
+            release?: components["schemas"]["ComponentRelease"];
+        };
+        ComponentReleaseInput: {
+            /** @description Why the component is released (recorded and shown with the release) */
+            reason: string;
+            /**
+             * Format: date-time
+             * @description When the release stops applying (in the future); none for no expiry
+             */
+            expiresAt?: string;
+        };
+        /** @description An administrator's release of a component. While active, scanning does not block its downloads. */
+        ComponentRelease: {
+            componentId: string;
+            repository: string;
+            format: string;
+            name: string;
+            version: string;
+            reason: string;
+            /** Format: date-time */
+            expiresAt?: string;
+            createdBy: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** @description The component's content changed since the release, which covered the earlier content only */
+            contentChanged: boolean;
+            /** @description The release applies (same content, not expired) */
+            active: boolean;
         };
         ScanCallback: {
             /**
@@ -3313,6 +3391,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ComponentScans"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    releaseComponent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComponentReleaseInput"];
+            };
+        };
+        responses: {
+            /** @description Released */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComponentRelease"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    revokeComponentRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listComponentReleases: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComponentRelease"][];
                 };
             };
             default: components["responses"]["Error"];

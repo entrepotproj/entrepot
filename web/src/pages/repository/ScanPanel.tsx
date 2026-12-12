@@ -21,6 +21,7 @@ import {
   IconAlertTriangle,
   IconExternalLink,
   IconLock,
+  IconLockOpen,
   IconRadar2,
   IconShieldCheck,
   IconShieldOff,
@@ -32,7 +33,9 @@ import {
   api,
   ApiError,
   unwrap,
+  unwrapVoid,
   type Component,
+  type ComponentRelease,
   type ComponentScans,
   type Finding,
   type Repository,
@@ -42,6 +45,7 @@ import {
 } from '../../api/client';
 import { qk2, useComponentScans } from '../../api/queries';
 import { JobStatusBadge, ScanStateBadge, SEVERITIES, severityColor, SeverityBadge } from '../../components/badges';
+import { componentRef, ReleaseModal } from '../../components/ReleaseModal';
 import { QueryError } from '../../components/states';
 import { WaiverModal } from '../../components/WaiverModal';
 import { useAuth } from '../../lib/auth';
@@ -80,6 +84,24 @@ export function SeverityCountsView({ counts, size = 'md' }: { counts: SeverityCo
 /** Quarantine banner shown at the top of the component page. */
 export function QuarantineBanner({ scans }: { scans?: ComponentScans }) {
   if (!scans?.quarantined) return null;
+  if (scans.release?.active) {
+    return (
+      <Alert
+        color="orange"
+        variant="light"
+        icon={<IconLockOpen size={20} />}
+        title="Quarantined, but released by an administrator — downloads are allowed"
+        mb="md"
+      >
+        <Text size="sm">{scans.release.reason}</Text>
+        <Text size="xs" c="dimmed" mt={4}>
+          Released by {scans.release.createdBy}
+          {scans.release.expiresAt ? ` until ${formatDate(scans.release.expiresAt)}` : ''}. The scan still reports
+          findings that quarantine it; see the scan below.
+        </Text>
+      </Alert>
+    );
+  }
   return (
     <Alert color="red" variant="light" icon={<IconLock size={20} />} title="Quarantined — downloads are blocked" mb="md">
       <Text size="sm">
@@ -291,6 +313,81 @@ function FindingsTable({
   );
 }
 
+/** An administrator's release of the component: active, or no longer applying. */
+function ReleaseBanner({
+  release,
+  admin,
+  onChange,
+}: {
+  release: ComponentRelease;
+  admin: boolean;
+  onChange: () => void;
+}) {
+  const qc = useQueryClient();
+  const ref = componentRef(release);
+  const revoke = useMutation({
+    mutationFn: () =>
+      unwrapVoid(api.DELETE('/components/{id}/release', { params: { path: { id: release.componentId } } })),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk2.componentScans(release.componentId) });
+      qc.invalidateQueries({ queryKey: qk2.componentReleases });
+      notifySuccess(release.active ? `Release of ${ref} revoked` : `Release of ${ref} removed`);
+    },
+  });
+  const by = `${release.createdBy}, ${formatDate(release.createdAt)}`;
+  const actions = admin && (
+    <Group gap="xs" mt="sm">
+      <Button size="xs" variant="light" color="orange" leftSection={<IconLockOpen size={14} />} onClick={onChange}>
+        {release.active ? 'Change' : 'Release again'}
+      </Button>
+      <Button size="xs" variant="subtle" color="gray" loading={revoke.isPending} onClick={() => revoke.mutate()}>
+        {release.active ? 'Revoke' : 'Remove'}
+      </Button>
+    </Group>
+  );
+  if (release.active) {
+    return (
+      <Alert
+        color="orange"
+        variant="light"
+        icon={<IconLockOpen size={18} />}
+        title={release.expiresAt ? `Released until ${formatDate(release.expiresAt)}` : 'Released, with no expiry'}
+        mt="md"
+      >
+        <Text size="sm">{release.reason}</Text>
+        <Text size="xs" c="dimmed" mt={4}>
+          By {by}. Scanning doesn't block downloads of this content; scans still run, and a change to the content
+          ends the release.
+        </Text>
+        {actions}
+      </Alert>
+    );
+  }
+  return (
+    <Alert color="gray" variant="light" icon={<IconLock size={18} />} title="Release no longer applies" mt="md">
+      <Text size="sm">
+        {release.contentChanged
+          ? 'It covered earlier content: the component changed since, so downloads are gated by scanning again.'
+          : `It expired ${formatDate(release.expiresAt)}, so downloads are gated by scanning again.`}
+      </Text>
+      <Text size="xs" c="dimmed" mt={4}>
+        Released by {by}: {release.reason}
+      </Text>
+      {actions}
+    </Alert>
+  );
+}
+
+/** Whether scanning can block this component's downloads now (so a release would change something). */
+function blockable(d: ComponentScans, repository?: Repository): boolean {
+  if (d.quarantined) return true;
+  const sc = repository?.scan;
+  if (sc?.mode !== 'quarantine') return false;
+  if (d.scanState === 'error') return !!sc.blockOnError;
+  if (d.scanState === 'pending' || d.scanState === 'unscanned') return !!sc.blockUntilScanned;
+  return false;
+}
+
 /** Scan summary, findings and jobs of a component. */
 export function ScanPanel({ component, repository }: { component: Component; repository?: Repository }) {
   const id = component.id;
@@ -306,6 +403,7 @@ export function ScanPanel({ component, repository }: { component: Component; rep
   const [severities, setSeverities] = useState<string[]>([...SEVERITIES]);
   const [showWaived, setShowWaived] = useState(true);
   const [waive, setWaive] = useState<Partial<WaiverInput> | null>(null);
+  const [releasing, setReleasing] = useState(false);
   const [tab, setTab] = useState<string | null>(null);
 
   const scan = useMutation({
@@ -317,6 +415,7 @@ export function ScanPanel({ component, repository }: { component: Component; rep
     },
   });
 
+  const canRelease = admin && !!scans.data && !scans.data.release?.active && blockable(scans.data, repository);
   const header = (
     <Group justify="space-between" mb="sm" wrap="wrap">
       <Title order={5}>
@@ -324,11 +423,20 @@ export function ScanPanel({ component, repository }: { component: Component; rep
           <IconRadar2 size={18} /> Vulnerability scan
         </Group>
       </Title>
-      {canScan && !(scans.error instanceof ApiError && scans.error.notImplemented) && (
-        <Button size="xs" variant="light" leftSection={<IconRadar2 size={14} />} loading={scan.isPending} onClick={() => scan.mutate()}>
-          Scan now
-        </Button>
-      )}
+      <Group gap="xs">
+        {canRelease && !scans.data?.release && (
+          <Tooltip label="Allow downloads whatever the scan state (administrators)" withArrow>
+            <Button size="xs" variant="light" color="orange" leftSection={<IconLockOpen size={14} />} onClick={() => setReleasing(true)}>
+              Release…
+            </Button>
+          </Tooltip>
+        )}
+        {canScan && !(scans.error instanceof ApiError && scans.error.notImplemented) && (
+          <Button size="xs" variant="light" leftSection={<IconRadar2 size={14} />} loading={scan.isPending} onClick={() => scan.mutate()}>
+            Scan now
+          </Button>
+        )}
+      </Group>
     </Group>
   );
 
@@ -392,6 +500,7 @@ export function ScanPanel({ component, repository }: { component: Component; rep
             <SeverityCountsView counts={counts} />
           </Stack>
         </Group>
+        {d.release && <ReleaseBanner release={d.release} admin={admin} onChange={() => setReleasing(true)} />}
         {background.length > 0 && (
           <Text size="sm" c="dimmed" mt="md">
             {background.join(', ')} {background.length === 1 ? 'is' : 'are'} still scanning in the background; downloads
@@ -545,6 +654,13 @@ export function ScanPanel({ component, repository }: { component: Component; rep
         </Paper>
       )}
       {waive && <WaiverModal initial={waive} onClose={() => setWaive(null)} />}
+      {releasing && (
+        <ReleaseModal
+          component={{ id, name: component.name, version: component.version, format: component.format }}
+          existing={d.release}
+          onClose={() => setReleasing(false)}
+        />
+      )}
     </Stack>
   );
 }
