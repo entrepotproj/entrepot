@@ -554,6 +554,7 @@ func (s *Server) GetComponentScans(w http.ResponseWriter, r *http.Request, id st
 	if v.Reason != "" {
 		out.QuarantineReason = &v.Reason
 	}
+	webURLs := map[string]string{}
 	byScanner := map[string][]scan.Finding{}
 	for _, f := range v.Findings {
 		byScanner[f.Scanner] = append(byScanner[f.Scanner], f)
@@ -568,10 +569,11 @@ func (s *Server) GetComponentScans(w http.ResponseWriter, r *http.Request, id st
 		ar := apigen.ScanResult{Id: res.ID, Scanner: res.Scanner, Status: apigen.ScanResultStatus(res.Status),
 			ScannedAt: res.ScannedAt, Findings: []apigen.Finding{}}
 		if len(sm.Files) > 0 {
+			report := s.reportURLTemplate(ctx, res.ScannerID, webURLs)
 			files := make([]apigen.ScannedFile, 0, len(sm.Files))
 			for _, f := range sm.Files {
 				files = append(files, apigen.ScannedFile{Name: f.Name, Sha256: optStr(f.SHA256), DataId: optStr(f.DataID),
-					Result: optStr(f.Result), Cached: optBool(f.Cached)})
+					Result: optStr(f.Result), Cached: optBool(f.Cached), ReportUrl: optStr(drivers.MDReportURL(report, f.DataID))})
 			}
 			ar.Files = &files
 		}
@@ -840,4 +842,21 @@ func (s *Server) DeleteWaiver(w http.ResponseWriter, r *http.Request, id string)
 	s.Scan.ReevaluateVulns(r.Context(), []string{out.VulnID})
 	s.audit(r, "waiver.delete", out.VulnID, waiverToAPI(out))
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// reportURLTemplate returns the report link template (MetaDefender's webUrl)
+// of scanner id, as currently configured, so results stored before the link
+// was set get one too. Lookups are cached in seen for one response.
+func (s *Server) reportURLTemplate(ctx context.Context, scannerID string, seen map[string]string) string {
+	if t, ok := seen[scannerID]; ok {
+		return t
+	}
+	t := ""
+	if x, err := s.Store.GetScannerByID(ctx, scannerID); err == nil && x.Type == scan.TypeMetaDefender {
+		if cfg, err := scan.ParseScannerConfig(x.Config); err == nil && cfg.MetaDefender != nil {
+			t = cfg.MetaDefender.WebURL
+		}
+	}
+	seen[scannerID] = t
+	return t
 }

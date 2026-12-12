@@ -113,6 +113,7 @@ function initialState(r?: Repository): State {
       blockUntilScanned: r?.scan?.blockUntilScanned ?? false,
       blockOnError: r?.scan?.blockOnError ?? false,
       holdSeconds: r?.scan?.holdSeconds ?? 0,
+      backgroundScanners: r?.scan?.backgroundScanners ?? [],
       distro: r?.scan?.distro ?? '',
     },
     cleanupPolicies: r?.cleanup?.policies ?? [],
@@ -180,6 +181,7 @@ function toInput(s: State, original?: Repository): RepositoryInput {
       blockUntilScanned: s.scan.blockUntilScanned,
       blockOnError: s.scan.blockOnError || undefined,
       holdSeconds: s.scan.holdSeconds || undefined,
+      backgroundScanners: s.scan.backgroundScanners.length > 0 ? s.scan.backgroundScanners : undefined,
       distro: s.scan.distro || undefined,
     };
   }

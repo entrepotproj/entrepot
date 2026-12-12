@@ -134,6 +134,8 @@ export type ScanForm = {
   blockUntilScanned: boolean;
   blockOnError: boolean;
   holdSeconds: number;
+  /** Scanners downloads don't wait for (a subset of scanners). */
+  backgroundScanners: string[];
   distro: string;
 };
 
@@ -192,7 +194,7 @@ export function ScanFields({
         placeholder={value.scanners.length ? undefined : scanners.isPending ? 'Loading…' : 'No scanning'}
         data={options}
         value={value.scanners}
-        onChange={(v) => onChange({ scanners: v })}
+        onChange={(v) => onChange({ scanners: v, backgroundScanners: value.backgroundScanners.filter((n) => v.includes(n)) })}
         searchable
         clearable
         nothingFoundMessage={
@@ -328,6 +330,18 @@ export function ScanFields({
               disabled={!enabled || value.mode !== 'quarantine'}
             />
           </Group>
+          {value.scanners.length > 0 && (
+            <MultiSelect
+              label="Don't wait for"
+              description="Scanners that run in the background: downloads aren't held for them and their errors don't block. Their findings still quarantine the component when they finish, so later downloads are blocked. Useful for slow scanners such as MetaDefender."
+              placeholder={value.backgroundScanners.length ? undefined : 'Wait for every scanner'}
+              data={value.scanners}
+              value={value.backgroundScanners}
+              onChange={(v) => onChange({ backgroundScanners: v })}
+              disabled={!enabled || value.mode !== 'quarantine'}
+              clearable
+            />
+          )}
           {kind === 'group' && (
             <Text size="xs" c="dimmed">
               Group repositories do not store components; scanning applies to the member repositories.

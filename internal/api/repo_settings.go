@@ -44,6 +44,16 @@ func (s *Server) phase2Settings(ctx context.Context, in apigen.RepositoryInput, 
 				}
 			}
 		}
+		if sc.BackgroundScanners != nil {
+			for _, name := range *sc.BackgroundScanners {
+				if !slices.Contains(c.Scanners, name) {
+					return errBad("scan.backgroundScanners: " + name + " is not one of scan.scanners")
+				}
+				if !slices.Contains(c.BackgroundScanners, name) {
+					c.BackgroundScanners = append(c.BackgroundScanners, name)
+				}
+			}
+		}
 		if sc.Mode != nil {
 			c.Mode = string(*sc.Mode)
 			if c.Mode != "off" && c.Mode != "warn" && c.Mode != "quarantine" {
@@ -159,6 +169,7 @@ func phase2ToAPI(rp *repo.Repository, out *apigen.Repository) {
 			Scanners: ptr(nonNil(c.Scanners)), Mode: &mode, SeverityThreshold: &thr,
 			OnUpload: &up, OnProxyFetch: &px, BlockUntilScanned: ptr(c.BlockUntilScanned),
 			BlockOnError: ptr(c.BlockOnError), HoldSeconds: ptr(c.HoldSeconds),
+			BackgroundScanners: ptr(nonNil(c.BackgroundScanners)),
 		}
 		if c.Distro != "" {
 			out.Scan.Distro = ptr(c.Distro)

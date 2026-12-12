@@ -99,10 +99,11 @@ func (s *Service) verdict(ctx context.Context, comp *store.Component, rp *repo.R
 	if sc == nil {
 		v.Mode = "off"
 	}
-	configured, strict, err := s.strictConfig(ctx, sc)
+	roles, err := s.roles(ctx, sc)
 	if err != nil {
 		return nil, err
 	}
+	strict := roles.strict
 	v.Strict = strict
 	thr := drivers.SeverityRank(v.Threshold)
 	var ok, errored, unsupported int
@@ -145,14 +146,16 @@ func (s *Service) verdict(ctx context.Context, comp *store.Component, rp *repo.R
 			}
 		}
 	}
-	// Strict verdicts: a configured scanner that hasn't scanned the current
+	// Strict verdicts: a blocking scanner that hasn't scanned the current
 	// content and has a job outstanding keeps the component pending; one
 	// whose current result is an error makes it error (with blockOnError).
+	// Background scanners are not waited for; their findings count when
+	// they arrive.
 	awaited, failed := false, false
 	if strict {
 		current := map[string]*store.ScanResult{}
 		for _, r := range results {
-			if configured[r.Scanner] && r.ContentRev >= comp.ContentRev {
+			if roles.blocking[r.Scanner] && r.ContentRev >= comp.ContentRev {
 				current[r.Scanner] = r
 			}
 		}
@@ -160,7 +163,7 @@ func (s *Service) verdict(ctx context.Context, comp *store.Component, rp *repo.R
 		for _, j := range jobs {
 			outstanding[j.Scanner] = true
 		}
-		for name := range configured {
+		for name := range roles.blocking {
 			r := current[name]
 			switch {
 			case outstanding[name] && (r == nil || r.Status == "error"):
@@ -227,7 +230,11 @@ func threatReason(comp *store.Component, f Finding, more int) string {
 	if more > 0 {
 		msg += fmt.Sprintf(" and %d more", more)
 	}
-	return msg + " — downloads are blocked; only a waiver for this exact finding releases it"
+	msg += " — downloads are blocked; only a waiver for this exact finding releases it"
+	if f.URL != "" {
+		msg += " (report: " + f.URL + ")"
+	}
+	return msg
 }
 
 func sortFindings(fs []Finding) {
@@ -400,6 +407,23 @@ func (s *Service) gate(ctx context.Context, rp *repo.Repository, a *store.Asset)
 			}
 		}
 	}
+	// Downloads wait only for blocking scanners: with background scanners
+	// alone, nothing is held (content is still scanned, and quarantined if
+	// a finding turns up).
+	waits := true
+	if roles, err := s.roles(ctx, sc); err != nil {
+		s.Logger.Warn("scan settings", "repository", rp.Name, "err", err)
+	} else {
+		waits = len(roles.blocking) > 0
+	}
+	if !waits {
+		for _, q := range statuses {
+			if q.ScanState == "unscanned" {
+				s.scanUnscanned(ctx, sc, q)
+			}
+		}
+		return repo.GateDecision{}, nil
+	}
 	if sc.BlockOnError {
 		for _, q := range statuses {
 			if q.ScanState != "error" {
@@ -423,10 +447,7 @@ func (s *Service) gate(ctx context.Context, rp *repo.Repository, a *store.Asset)
 		for _, q := range statuses {
 			if q.ScanState == "unscanned" || q.ScanState == "pending" {
 				if q.ScanState == "unscanned" {
-					// Content stored before scanning was enabled: scan it now.
-					if n, err := s.Store.EnqueueScans(context.WithoutCancel(ctx), q.ComponentID, sc.Scanners, "rescan"); err == nil && n > 0 {
-						s.notifyJobs(ctx)
-					}
+					s.scanUnscanned(ctx, sc, q)
 				}
 				if reason == "" {
 					reason = refOf(rp, q) + " has not been scanned yet; downloads are blocked until the scan completes"
@@ -439,6 +460,13 @@ func (s *Service) gate(ctx context.Context, rp *repo.Repository, a *store.Asset)
 		}
 	}
 	return repo.GateDecision{}, nil
+}
+
+// scanUnscanned queues scans of content stored before scanning was enabled.
+func (s *Service) scanUnscanned(ctx context.Context, sc *repo.ScanConfig, q *store.QuarantineStatus) {
+	if n, err := s.Store.EnqueueScans(context.WithoutCancel(ctx), q.ComponentID, sc.Scanners, "rescan"); err == nil && n > 0 {
+		s.notifyJobs(ctx)
+	}
 }
 
 // unscannedPlatform handles a pull of a platform manifest that the image's

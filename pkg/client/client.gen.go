@@ -1139,7 +1139,7 @@ type MetaDefenderSettings struct {
 	// Url MetaDefender Core REST API, e.g. https://metadefender.example.com:8008
 	Url string `json:"url"`
 
-	// WebUrl Link to results in the MetaDefender console; {dataId} is replaced
+	// WebUrl Link to MetaDefender's report of an analysis, opened from findings, scanned files and block messages; {dataId} is replaced, e.g. https://metadefender.example.com:8008/#/public/process/dataId/{dataId}
 	WebUrl *string `json:"webUrl,omitempty"`
 }
 
@@ -1405,6 +1405,9 @@ type ScanResultStatus string
 
 // ScanSettings defines model for ScanSettings.
 type ScanSettings struct {
+	// BackgroundScanners Scanners (a subset of scanners) that run in the background: blockUntilScanned and holdSeconds don't wait for them, and blockOnError ignores their errors. Their findings still quarantine the component once they finish, so later downloads are blocked. For slow scanners such as MetaDefender on large images.
+	BackgroundScanners *[]string `json:"backgroundScanners,omitempty"`
+
 	// BlockOnError quarantine mode: block downloads of components whose latest scan by a configured scanner failed, until a retry succeeds (failed scans are retried every scan.errorRetryInterval). Verdicts become strict: a component stays pending until every configured scanner has scanned its current content.
 	BlockOnError *bool `json:"blockOnError,omitempty"`
 
@@ -1450,6 +1453,9 @@ type ScannedFile struct {
 	// DataId The scanner's id of the analysis
 	DataId *string `json:"dataId,omitempty"`
 	Name   string  `json:"name"`
+
+	// ReportUrl Link to the scanner's report of this analysis (MetaDefender with webUrl set)
+	ReportUrl *string `json:"reportUrl,omitempty"`
 
 	// Result Example: No Threat Detected
 	Result *string `json:"result,omitempty"`

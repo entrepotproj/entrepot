@@ -91,6 +91,7 @@ sent layer by layer, for the same platforms as image scans; see
   "blockUntilScanned": false,
   "holdSeconds": 0,
   "blockOnError": false,
+  "backgroundScanners": [],
   "distro": "debian-12"
 }
 ```
@@ -155,10 +156,11 @@ sent layer by layer, for the same platforms as image scans; see
   (default 15 minutes), and a download attempt retries them once the failure
   is more than a minute old (with `holdSeconds`, the download waits for that
   retry). Use it with `blockUntilScanned`.
-* **Strict verdicts.** Repositories with `blockOnError`, or with a
-  `metadefender` or `clamav` scanner selected, decide a component's state only once every
-  configured scanner has scanned its current content (so a fast Trivy result
-  never releases a file MetaDefender hasn't analysed yet).
+* **Strict verdicts.** Repositories with `blockOnError`, with a
+  `metadefender` or `clamav` scanner selected, or with a background scanner,
+  decide a component's state only once every configured scanner (except
+  background scanners) has scanned its current content (so a fast Trivy
+  result never releases a file MetaDefender hasn't analysed yet).
   * Until then the component is `pending`. Other repositories keep the
     original rule: the first completed scan decides, and later results update
     the state.
@@ -171,6 +173,30 @@ sent layer by layer, for the same platforms as image scans; see
     linux/amd64). Pulling a platform manifest that the last scan left out
     counts as new content: the image is scanned again with that platform, and
     the pull waits for it like any pending download.
+* **Background scanners** (`backgroundScanners`, a subset of `scanners`)
+  run without holding downloads. Use it for a slow scanner, such as
+  MetaDefender on large Docker images, when you accept the risk of serving
+  content the faster scanners passed while it is still being analysed:
+
+  ```json
+  "scan": {"scanners": ["clamav", "trivy", "metadefender"], "backgroundScanners": ["metadefender"],
+           "mode": "quarantine", "blockUntilScanned": true, "holdSeconds": 60, "blockOnError": true}
+  ```
+
+  * `blockUntilScanned` and `holdSeconds` wait only for the other (blocking)
+    scanners. Once they have scanned the current content, the state is
+    decided from their results (and any background result already in), and
+    the download is served while the background scanner is still working.
+  * `blockOnError` ignores a background scanner's errors.
+  * A background scanner's findings still count when they arrive: at or
+    above the threshold they quarantine the component, so later downloads
+    are blocked. Copies already downloaded are not recalled; the component
+    page shows which background scanners are still running.
+  * With only background scanners, nothing is held: content is scanned and
+    quarantined if a finding turns up.
+  * A repository with a background scanner has strict verdicts (below), so
+    a background scanner that finishes first never releases content the
+    blocking scanners haven't scanned yet.
 * Switching a repository from warn to quarantine takes effect immediately,
   without rescanning.
 

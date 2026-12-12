@@ -93,6 +93,18 @@ export function QuarantineBanner({ scans }: { scans?: ComponentScans }) {
   );
 }
 
+/** Link to a scanner's report of an analysis (MetaDefender). */
+function ReportLink({ url }: { url: string }) {
+  return (
+    <Anchor href={url} target="_blank" rel="noreferrer" size="xs">
+      <Group gap={3} wrap="nowrap" component="span">
+        View report
+        <IconExternalLink size={12} />
+      </Group>
+    </Anchor>
+  );
+}
+
 /** Threats found by file scanners (malware, policy blocks), not CVEs. */
 const isThreat = (f: Finding) => !!f.kind && f.kind !== 'vulnerability';
 
@@ -137,10 +149,32 @@ function FindingsTable({
     const files = result.files ?? [];
     if (files.length > 0) {
       const reused = files.filter((f) => f.cached).length;
+      const reports = files.filter((f) => f.reportUrl);
       return (
         <Alert color="teal" variant="light" icon={<IconShieldCheck size={18} />} m="sm">
           No threats found in {files.length === 1 ? files[0].name : `${files.length} files`}
           {reused > 0 ? ` (${reused === files.length ? 'earlier analysis' : `${reused} earlier analyses`} reused)` : ''}.
+          {files.length === 1 && reports.length === 1 ? (
+            <>
+              {' '}
+              <ReportLink url={reports[0].reportUrl!} />
+            </>
+          ) : (
+            reports.length > 0 && (
+              <ScrollArea.Autosize mah={220} mt={6}>
+                <Stack gap={2}>
+                  {reports.map((f, i) => (
+                    <Group key={`${f.name}-${i}`} gap="xs" wrap="nowrap">
+                      <Text size="xs" ff="monospace" truncate="end" maw={420} title={f.name}>
+                        {f.name}
+                      </Text>
+                      <ReportLink url={f.reportUrl!} />
+                    </Group>
+                  ))}
+                </Stack>
+              </ScrollArea.Autosize>
+            )
+          )}
         </Alert>
       );
     }
@@ -319,6 +353,18 @@ export function ScanPanel({ component, repository }: { component: Component; rep
   const activeTab = tab && d.results.some((r) => r.scanner === tab) ? tab : (d.results[0]?.scanner ?? null);
   const current = d.results.find((r) => r.scanner === activeTab);
   const totalFindings = d.results.reduce((n, r) => n + r.findings.length, 0);
+  // Background scanners still at work while the verdict no longer waits.
+  const backgroundNames = repository?.scan?.mode === 'quarantine' ? (repository?.scan?.backgroundScanners ?? []) : [];
+  const background =
+    d.scanState === 'pending'
+      ? []
+      : [
+          ...new Set(
+            d.jobs
+              .filter((j) => (j.status === 'queued' || j.status === 'running') && backgroundNames.includes(j.scanner))
+              .map((j) => j.scanner),
+          ),
+        ];
 
   return (
     <Stack gap="md">
@@ -346,6 +392,12 @@ export function ScanPanel({ component, repository }: { component: Component; rep
             <SeverityCountsView counts={counts} />
           </Stack>
         </Group>
+        {background.length > 0 && (
+          <Text size="sm" c="dimmed" mt="md">
+            {background.join(', ')} {background.length === 1 ? 'is' : 'are'} still scanning in the background; downloads
+            aren't waiting for {background.length === 1 ? 'it' : 'them'}. Findings will still quarantine this component.
+          </Text>
+        )}
         {d.results.length === 0 && (
           <Text size="sm" c="dimmed" mt="md">
             {repository?.scan?.scanners?.length
