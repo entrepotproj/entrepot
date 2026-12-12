@@ -38,9 +38,9 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
 FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS tools
 ARG TARGETARCH=amd64
 # renovate: datasource=github-releases depName=aquasecurity/trivy extractVersion=^v(?<version>.+)$
-ARG TRIVY_VERSION=0.76.0
+ARG TRIVY_VERSION=0.77.0
 # renovate: datasource=github-releases depName=anchore/grype extractVersion=^v(?<version>.+)$
-ARG GRYPE_VERSION=0.84.0
+ARG GRYPE_VERSION=0.122.1
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /tmp/tools
