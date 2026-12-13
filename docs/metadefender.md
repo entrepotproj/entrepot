@@ -59,7 +59,7 @@ on demand and on the rescan schedule. Repositories opt in by selecting it.
 |---|---|---|
 | `url` | required | MetaDefender Core REST API |
 | `apiKey` | none | sent in the `apikey` header; encrypted at rest and never returned. Omitting it on update keeps the stored key only while `url` is unchanged |
-| `rule` | server default | workflow rule (sent URL-encoded in the `rule` header) |
+| `rule` | server default | workflow rule (sent URL-encoded in the `rule` header); applies to every repository using the scanner, see [Different rules for different repositories](#different-rules-for-different-repositories) |
 | `timeoutSeconds` | 600 | time to analyse all files of a component; on timeout the analyses are cancelled and the job retried |
 | `concurrency` | 4 | files of one component analysed at once (max 32) |
 | `hashLookup` | true | reuse earlier analyses (see below) |
@@ -83,6 +83,50 @@ The link is built when results are read, so setting or changing `webUrl`
 also links earlier results. For MetaDefender Core the report page is
 `https://<console>:8008/#/public/process/dataId/{dataId}`; use the address
 people's browsers reach, which may differ from `url`.
+
+## Different rules for different repositories
+
+A scanner sends every file to the same `rule`. To process some repositories
+with a different MetaDefender workflow (say a stricter rule for Docker images
+than for packages), create one MetaDefender scanner per rule, with the same
+`url` and `apiKey`, and select the scanner you want on each repository:
+
+```bash
+curl -H "Authorization: Bearer $ADMIN" -X POST $E/api/v1/scanners -d '{
+  "name": "md-packages", "type": "metadefender", "rescanIntervalHours": 168,
+  "metadefender": {"url": "https://metadefender.example.com:8008", "apiKey": "…", "rule": "Packages"}}'
+curl -H "Authorization: Bearer $ADMIN" -X POST $E/api/v1/scanners -d '{
+  "name": "md-images", "type": "metadefender", "rescanIntervalHours": 168,
+  "metadefender": {"url": "https://metadefender.example.com:8008", "apiKey": "…", "rule": "Docker images"}}'
+```
+
+Then, for example, an npm repository:
+
+```json
+{"scan": {"scanners": ["md-packages"], "mode": "quarantine", "blockUntilScanned": true, "blockOnError": true}}
+```
+
+and a Docker repository:
+
+```json
+{"scan": {"scanners": ["clamav", "md-images"], "backgroundScanners": ["md-images"],
+          "mode": "quarantine", "blockUntilScanned": true, "blockOnError": true}}
+```
+
+* Test each scanner: it checks that its rule is available to the API key.
+* Findings name the scanner, so you can tell which rule refused a file.
+* Analyses are reused only under the same rule: a file stored in two
+  repositories with different rules is analysed once per rule.
+* Each scanner has its own `concurrency`, `timeoutSeconds` and
+  `rescanIntervalHours`.
+* With worker pools, every MetaDefender scanner runs in the pool whose
+  `types` include `metadefender` (see [Where scans run](scanning.md#where-scans-run)).
+* When a repository switches to a scanner with another rule, new uploads and
+  proxy fetches are scanned with the new rule. Components already stored keep
+  their earlier results, and the old scanner's findings still count, until
+  they are scanned again; the new scanner's rescans only cover components it
+  has scanned before. Use **Scan now** (`POST /api/v1/components/{id}/scan`)
+  on stored components to apply the new rule.
 
 ## What is sent
 
