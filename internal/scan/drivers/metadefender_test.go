@@ -69,6 +69,25 @@ func TestMetaDefenderClean(t *testing.T) {
 	}
 }
 
+func TestMetaDefenderMetadata(t *testing.T) {
+	for _, send := range []bool{true, false} {
+		srv := mdfake.New()
+		md := newMD(srv)
+		md.SendMetadata = send
+		f := mdFile("a.bin", "harmless")
+		f.Metadata = map[string]string{"component": "team/app"}
+		mustScan(t, md, f)
+		want := ""
+		if send {
+			want = `{"component":"team/app"}`
+		}
+		if a := srv.Analyses(); len(a) != 1 || a[0].Metadata != want {
+			t.Fatalf("send %v: %+v", send, a)
+		}
+		srv.Close()
+	}
+}
+
 func TestMetaDefenderVerdicts(t *testing.T) {
 	srv := mdfake.New()
 	defer srv.Close()

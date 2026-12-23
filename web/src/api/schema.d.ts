@@ -1532,6 +1532,8 @@ export interface components {
             hashLookup?: boolean;
             /** @description Age after which earlier analyses are not reused (default 24) */
             maxResultAgeHours?: number;
+            /** @description Send the metadata header, saying which component each uploaded file belongs to (default true) */
+            sendMetadata?: boolean;
             /** @description Link to MetaDefender's report of an analysis, opened from findings, scanned files and block messages; {dataId} is replaced, e.g. https://metadefender.example.com:8008/#/public/process/dataId/{dataId} */
             webUrl?: string;
             /** @description PEM certificates trusted for url (internal CAs) */

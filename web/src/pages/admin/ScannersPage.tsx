@@ -177,6 +177,7 @@ type Form = {
   rule: string;
   concurrency: number | '';
   hashLookup: boolean;
+  sendMetadata: boolean;
   maxResultAgeHours: number | '';
   webUrl: string;
   caCertificate: string;
@@ -214,6 +215,7 @@ function initial(s: Scanner | null): Form {
     rule: s?.metadefender?.rule ?? '',
     concurrency: s?.metadefender?.concurrency ?? s?.clamav?.concurrency ?? '',
     hashLookup: s?.metadefender?.hashLookup ?? true,
+    sendMetadata: s?.metadefender?.sendMetadata ?? true,
     maxResultAgeHours: s?.metadefender?.maxResultAgeHours ?? '',
     webUrl: s?.metadefender?.webUrl ?? '',
     caCertificate: s?.metadefender?.caCertificate ?? s?.clamav?.caCertificate ?? '',
@@ -252,6 +254,7 @@ function toInput(f: Form): ScannerInput {
       timeoutSeconds: timeout,
       concurrency: f.concurrency === '' ? undefined : f.concurrency,
       hashLookup: f.hashLookup,
+      sendMetadata: f.sendMetadata,
       maxResultAgeHours: f.maxResultAgeHours === '' ? undefined : f.maxResultAgeHours,
       webUrl: f.webUrl.trim() || undefined,
       caCertificate: f.caCertificate.trim() || undefined,
@@ -466,6 +469,13 @@ function ScannerModal({ scanner, onClose }: { scanner: Scanner | null; onClose: 
                   description="Skip uploading files analysed before with the same rule and current definitions"
                   checked={f.hashLookup}
                   onChange={(e) => set('hashLookup', e.currentTarget.checked)}
+                />
+                <Switch
+                  mt="lg"
+                  label="Send metadata"
+                  description="Tell MetaDefender which component each uploaded file belongs to"
+                  checked={f.sendMetadata}
+                  onChange={(e) => set('sendMetadata', e.currentTarget.checked)}
                 />
               </SimpleGrid>
               <Textarea

@@ -37,6 +37,8 @@ type MetaDefender struct {
 	// HashLookup reuses earlier analyses no older than MaxResultAge.
 	HashLookup   bool
 	MaxResultAge time.Duration
+	// SendMetadata sends each file's Metadata with its upload.
+	SendMetadata bool
 	// WebURL links findings to results ({dataId} is replaced).
 	WebURL string
 	// Client sends the requests; it must not set a total timeout (uploads
@@ -386,7 +388,7 @@ func (m *MetaDefender) uploadOnce(ctx context.Context, f File) (id, sent string,
 	if m.Rule != "" {
 		req.Header.Set("rule", encodeHeader(m.Rule))
 	}
-	if len(f.Metadata) > 0 {
+	if m.SendMetadata && len(f.Metadata) > 0 {
 		md, err := json.Marshal(f.Metadata)
 		if err != nil {
 			return "", "", 0, fmt.Errorf("metadata of %s: %w", f.Name, err)

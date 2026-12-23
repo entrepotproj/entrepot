@@ -64,6 +64,7 @@ on demand and on the rescan schedule. Repositories opt in by selecting it.
 | `concurrency` | 4 | files of one component analysed at once (max 32) |
 | `hashLookup` | true | reuse earlier analyses (see below) |
 | `maxResultAgeHours` | 24 | oldest analysis reused |
+| `sendMetadata` | true | send the `metadata` header with uploads (see below) |
 | `webUrl` | none | link to MetaDefender's report of an analysis; `{dataId}` is replaced (see [Report links](#report-links)) |
 | `caCertificate` | none | PEM certificates to trust for `url` (internal CAs) |
 
@@ -143,7 +144,8 @@ Each analysis is polled (`GET /file/{data_id}`, every 250 ms backing off to
 job's deadline. MetaDefender must report the sha256 of the content Entrepot
 sent, or the scan fails.
 
-**Metadata.** Every upload has a `metadata` header: URL-encoded JSON with
+**Metadata.** Unless `sendMetadata` is `false`, every upload has a `metadata`
+header: URL-encoded JSON with
 `repository`, `component` and `version`, plus `path` for a file, or `digest`
 and `platforms` for a Docker layer. An analysis reused by hash keeps the
 metadata of the first upload, so content shared by several components names
