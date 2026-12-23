@@ -143,6 +143,12 @@ Each analysis is polled (`GET /file/{data_id}`, every 250 ms backing off to
 job's deadline. MetaDefender must report the sha256 of the content Entrepot
 sent, or the scan fails.
 
+**Metadata.** Every upload has a `metadata` header: URL-encoded JSON with
+`repository`, `component` and `version`, plus `path` for a file, or `digest`
+and `platforms` for a Docker layer. An analysis reused by hash keeps the
+metadata of the first upload, so content shared by several components names
+only one of them.
+
 **Hash lookup.** Before uploading, Entrepot asks `GET /hash/{sha256}`
 (`selfonly`, `timerange` set from `maxResultAgeHours`) and reuses the analysis
 only if it finished, was processed by the same rule (`process_info.profile`),

@@ -98,6 +98,16 @@ func TestMetaDefenderDockerLayers(t *testing.T) {
 	if len(files) != 2 || files[0].Name != "layer "+layerDigest(t, app, 0)[:19] {
 		t.Fatalf("files: %+v", files)
 	}
+	for _, a := range srv.Analyses() {
+		var md map[string]string
+		if err := json.Unmarshal([]byte(a.Metadata), &md); err != nil {
+			t.Fatalf("metadata %q: %v", a.Metadata, err)
+		}
+		if md["repository"] != "docker-md" || md["component"] != "team/app" || md["version"] != "v1" ||
+			md["digest"] != "sha256:"+a.SHA256 {
+			t.Fatalf("metadata: %v", md)
+		}
+	}
 
 	other := layerImage(t, base, "other layer")
 	if err := remote.Write(imageRef(t, inst, "docker-md/team/other:v1"), other, adminAuth); err != nil {

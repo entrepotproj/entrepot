@@ -386,6 +386,13 @@ func (m *MetaDefender) uploadOnce(ctx context.Context, f File) (id, sent string,
 	if m.Rule != "" {
 		req.Header.Set("rule", encodeHeader(m.Rule))
 	}
+	if len(f.Metadata) > 0 {
+		md, err := json.Marshal(f.Metadata)
+		if err != nil {
+			return "", "", 0, fmt.Errorf("metadata of %s: %w", f.Name, err)
+		}
+		req.Header.Set("metadata", encodeHeader(string(md)))
+	}
 	resp, err := m.client().Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
