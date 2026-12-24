@@ -1928,6 +1928,7 @@ components:
         concurrency: { type: integer, minimum: 0, maximum: 32, description: Files analysed at once (default 4) }
         hashLookup: { type: boolean, description: Reuse earlier analyses of the same content by the same rule (default true) }
         maxResultAgeHours: { type: integer, minimum: 0, description: Age after which earlier analyses are not reused (default 24) }
+        sendMetadata: { type: boolean, description: "Send the metadata header, saying which component each uploaded file belongs to (default true)" }
         webUrl:
           type: string
           description: >-

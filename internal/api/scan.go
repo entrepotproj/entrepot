@@ -53,7 +53,8 @@ func scannerToAPI(sc *store.Scanner) apigen.Scanner {
 	if m := cfg.MetaDefender; m != nil {
 		out.Metadefender = &apigen.MetaDefenderSettings{Url: m.URL, Rule: optStr(m.Rule), TimeoutSeconds: optInt(m.TimeoutSeconds),
 			Concurrency: optInt(m.Concurrency), HashLookup: m.HashLookup, MaxResultAgeHours: optInt(m.MaxResultAgeHours),
-			WebUrl: optStr(m.WebURL), CaCertificate: optStr(m.CACertificate)}
+			SendMetadata: m.SendMetadata,
+			WebUrl:       optStr(m.WebURL), CaCertificate: optStr(m.CACertificate)}
 	}
 	if c := cfg.ClamAV; c != nil {
 		out.Clamav = &apigen.ClamAVSettings{Url: c.URL, TimeoutSeconds: optInt(c.TimeoutSeconds), Concurrency: optInt(c.Concurrency),
@@ -179,7 +180,7 @@ func (s *Server) scannerConfig(in apigen.ScannerInput, prev *store.Scanner) (*st
 		md := &scan.MetaDefenderSettings{URL: strings.TrimRight(strings.TrimSpace(m.Url), "/"), APIKey: deref(m.ApiKey),
 			Rule: strings.TrimSpace(deref(m.Rule)), TimeoutSeconds: deref(m.TimeoutSeconds), Concurrency: deref(m.Concurrency),
 			HashLookup: m.HashLookup, MaxResultAgeHours: deref(m.MaxResultAgeHours), WebURL: strings.TrimSpace(deref(m.WebUrl)),
-			CACertificate: strings.TrimSpace(deref(m.CaCertificate))}
+			SendMetadata: m.SendMetadata, CACertificate: strings.TrimSpace(deref(m.CaCertificate))}
 		if md.Concurrency < 0 || md.Concurrency > scan.MaxMetaDefenderConcurrency {
 			return nil, errBad(fmt.Sprintf("metadefender.concurrency must be between 0 and %d", scan.MaxMetaDefenderConcurrency))
 		}

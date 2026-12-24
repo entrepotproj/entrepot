@@ -52,6 +52,6 @@ func (s *Service) metaDefender(ls *loadedScanner) (*drivers.MetaDefender, error)
 		return nil, err
 	}
 	return &drivers.MetaDefender{URL: c.URL, APIKey: c.APIKey, Rule: c.Rule, Concurrency: c.Parallel(),
-		HashLookup: c.LookupHashes(), MaxResultAge: c.ResultAge(), WebURL: c.WebURL, Client: hc,
+		HashLookup: c.LookupHashes(), MaxResultAge: c.ResultAge(), SendMetadata: c.SendsMetadata(), WebURL: c.WebURL, Client: hc,
 		PollMin: s.FilePollMin, PollMax: s.FilePollMax, BusyBackoff: s.FileBusyBackoff}, nil
 }

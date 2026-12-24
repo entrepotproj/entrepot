@@ -67,6 +67,7 @@ type Analysis struct {
 	SHA256   string
 	Size     int64
 	Rule     string
+	Metadata string // the metadata header, URL-decoded
 	Started  time.Time
 	Polls    int // polls answered "in progress" so far
 	Result   map[string]any
@@ -281,6 +282,11 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	if n, err := url.PathUnescape(rule); err == nil {
 		rule = n
 	}
+	metadata, err := url.PathUnescape(r.Header.Get("metadata"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"err": "Invalid metadata"})
+		return
+	}
 	s.mu.Lock()
 	if rule == "" {
 		rule = s.DefaultRule
@@ -299,7 +305,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a := &Analysis{DataID: newID(), Name: name, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body)),
-		Rule: rule, Started: time.Now()}
+		Rule: rule, Metadata: metadata, Started: time.Now()}
 	a.Result, a.Leaves = verdictFor(a, body)
 	s.mu.Lock()
 	s.Uploads++

@@ -287,7 +287,7 @@ func (s *Service) fileTarget(ctx context.Context, rp *repo.Repository, comp *sto
 			sum = d
 		}
 		tg.files = append(tg.files, drivers.File{Name: name, Label: a.Path, Size: a.Size, SHA256: sum,
-			MediaType: a.ContentType, Open: func(ctx context.Context) (io.ReadCloser, error) {
+			MediaType: a.ContentType, Metadata: fileMetadata(rp, comp, "path", a.Path), Open: func(ctx context.Context) (io.ReadCloser, error) {
 				return s.Repos.Open(ctx, rp, a)
 			}})
 	}
@@ -333,8 +333,12 @@ func (s *Service) layerTarget(ctx context.Context, rp *repo.Repository, comp *st
 		if len(l.Platforms) > 0 {
 			label += " (" + strings.Join(l.Platforms, ", ") + ")"
 		}
+		md := fileMetadata(rp, comp, "digest", l.Digest)
+		if len(l.Platforms) > 0 {
+			md["platforms"] = strings.Join(l.Platforms, ", ")
+		}
 		tg.files = append(tg.files, drivers.File{Name: "layer-" + short + layerExt(l.MediaType), Label: label, Size: l.Size,
-			SHA256: hexd, MediaType: l.MediaType, Open: func(ctx context.Context) (io.ReadCloser, error) {
+			SHA256: hexd, MediaType: l.MediaType, Metadata: md, Open: func(ctx context.Context) (io.ReadCloser, error) {
 				return src.OpenBlob(ctx, rp, comp.Name, l.Digest)
 			}})
 	}
@@ -342,6 +346,12 @@ func (s *Service) layerTarget(ctx context.Context, rp *repo.Repository, comp *st
 		return &target{kind: kindUnsupported, description: tg.description, reason: "the image has no layers"}, nil
 	}
 	return tg, nil
+}
+
+// fileMetadata says which component a file belongs to. A scanner that reuses
+// an analysis of the same content keeps the metadata of the first upload.
+func fileMetadata(rp *repo.Repository, comp *store.Component, key, value string) map[string]string {
+	return map[string]string{"repository": rp.Name, "component": comp.Name, "version": comp.Version, key: value}
 }
 
 // layerExt names a layer file after its compression (scanners use the

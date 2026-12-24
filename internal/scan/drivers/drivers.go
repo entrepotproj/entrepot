@@ -62,7 +62,9 @@ type File struct {
 	// SHA256 of the content, hex.
 	SHA256    string
 	MediaType string
-	Open      func(ctx context.Context) (io.ReadCloser, error)
+	// Metadata says what the file belongs to, for scanners that record it.
+	Metadata map[string]string
+	Open     func(ctx context.Context) (io.ReadCloser, error)
 }
 
 // FileResult records how a file of a KindFiles target was scanned.

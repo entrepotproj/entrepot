@@ -1163,6 +1163,9 @@ type MetaDefenderSettings struct {
 	// Rule Rule (workflow) to process files with; empty for the server default
 	Rule *string `json:"rule,omitempty"`
 
+	// SendMetadata Send the metadata header, saying which component each uploaded file belongs to (default true)
+	SendMetadata *bool `json:"sendMetadata,omitempty"`
+
 	// TimeoutSeconds Time allowed to analyse all files of a component (default 600)
 	TimeoutSeconds *int `json:"timeoutSeconds,omitempty"`
 

@@ -80,6 +80,9 @@ type MetaDefenderSettings struct {
 	// MaxResultAgeHours is the age after which an earlier analysis found by
 	// hash is not reused.
 	MaxResultAgeHours int `json:"maxResultAgeHours,omitempty"`
+	// SendMetadata says what each uploaded file belongs to, in the metadata
+	// header (default true).
+	SendMetadata *bool `json:"sendMetadata,omitempty"`
 	// WebURL links findings to the result in the MetaDefender web console;
 	// {dataId} is replaced, e.g. https://metadefender:8008/#/public/process/dataId/{dataId}.
 	WebURL string `json:"webUrl,omitempty"`
@@ -117,6 +120,11 @@ func (m *MetaDefenderSettings) Parallel() int {
 // LookupHashes reports whether earlier analyses are reused.
 func (m *MetaDefenderSettings) LookupHashes() bool {
 	return m == nil || m.HashLookup == nil || *m.HashLookup
+}
+
+// SendsMetadata reports whether uploads carry the metadata header.
+func (m *MetaDefenderSettings) SendsMetadata() bool {
+	return m == nil || m.SendMetadata == nil || *m.SendMetadata
 }
 
 // ResultAge is the maximum age of a reused analysis.
