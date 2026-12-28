@@ -16,11 +16,16 @@ export default defineConfig({
     // recreates dist/.gitkeep, which go:embed and git rely on).
     emptyOutDir: true,
     chunkSizeWarningLimit: 900,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks: {
-          react: ['react', 'react-dom', 'react-router'],
-          mantine: ['@mantine/core', '@mantine/hooks', '@mantine/notifications'],
+        // Long-lived vendor chunks, so a UI change doesn't invalidate them.
+        // Each group also takes the modules its packages depend on; react
+        // has the higher priority so Mantine's import of React stays there.
+        codeSplitting: {
+          groups: [
+            { name: 'react', test: /[\\/]node_modules[\\/](react|react-dom|scheduler|react-router)[\\/]/, priority: 20 },
+            { name: 'mantine', test: /[\\/]node_modules[\\/]@mantine[\\/](core|hooks|notifications)[\\/]/, priority: 10 },
+          ],
         },
       },
     },
