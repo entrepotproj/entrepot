@@ -57,7 +57,7 @@ jobs:
     timeout-minutes: 20
     env:
       # The chart's ClamAV image; keep in sync with deploy/helm values.
-      CLAMAV_IMAGE: ajilaag/clamav-rest:0.6.8
+      CLAMAV_IMAGE: ajilaag/clamav-rest:0.7.1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -267,7 +267,7 @@ jobs:
           test "$(curl -fsS -H "Authorization: Bearer $T" localhost:8080/repository/files/hello.txt)" = hello
       - name: ClamAV scanning through the chart
         env:
-          CLAMAV_IMAGE: ajilaag/clamav-rest:0.6.8
+          CLAMAV_IMAGE: ajilaag/clamav-rest:0.7.1
         run: |
           # The init container added the chart's options to clamd.conf.
           kubectl exec entrepot-clamav-0 -c clamav -- grep -x 'AlertExceedsMax yes' /clamav/etc/clamd.conf
@@ -301,7 +301,7 @@ jobs:
           test "$code" = 403 && grep -q 'clamav refused many.tar.gz: Heuristics.Limits.Exceeded.MaxFiles' body.txt
       - name: Only Entrepot's pods reach ClamAV
         env:
-          CLAMAV_IMAGE: ajilaag/clamav-rest:0.6.8
+          CLAMAV_IMAGE: ajilaag/clamav-rest:0.7.1
         run: |
           probe() {
             kubectl run "$1" --image="$CLAMAV_IMAGE" --restart=Never --rm -i --quiet ${2:+--labels="$2"} \

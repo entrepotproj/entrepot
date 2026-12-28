@@ -185,7 +185,7 @@ scanning:
   # larger layers fail without being sent.
   clamav:
     enabled: false
-    image: ajilaag/clamav-rest:0.6.8
+    image: ajilaag/clamav-rest:0.7.1
     replicaCount: 1
     # clamd limits (clamav-rest's MAX_* variables). maxScanSize bounds the
     # data scanned inside one archive or layer, maxFiles the files in it.

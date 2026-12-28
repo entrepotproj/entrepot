@@ -92,7 +92,7 @@ scanner, how many workers take its jobs and the versions they run.
 **Test** (`POST /api/v1/scanners/{name}/test`) runs Grype or Trivy where its
 scans run: in the server process when it takes the type, otherwise on every
 live worker that does, waiting up to 20 seconds for their answers, e.g.
-`grype 0.122.1 on 2 scan workers`. During a rollout each version is listed, and
+`grype 0.124.0 on 2 scan workers`. During a rollout each version is listed, and
 workers that fail are named with their error. With no worker for the type,
 the test fails: `No running scan worker takes grype jobs: its scans stay
 queued.` Webhook, MetaDefender and ClamAV tests call the service from the

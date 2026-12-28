@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.29
 #
 # Targets:
 #   (default)      distroless image with the entrepot server
@@ -15,7 +15,7 @@
 # under QEMU emulation, which is slow and can crash.
 
 # --- Web UI -----------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM node:22-alpine AS ui
+FROM --platform=$BUILDPLATFORM node:26-alpine AS ui
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -24,7 +24,7 @@ COPY api/openapi.yaml /src/api/openapi.yaml
 RUN npm run build
 
 # --- Server -----------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -44,7 +44,7 @@ ARG TARGETARCH=amd64
 # renovate: datasource=github-releases depName=aquasecurity/trivy extractVersion=^v(?<version>.+)$
 ARG TRIVY_VERSION=0.77.0
 # renovate: datasource=github-releases depName=anchore/grype extractVersion=^v(?<version>.+)$
-ARG GRYPE_VERSION=0.122.1
+ARG GRYPE_VERSION=0.124.0
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /tmp/tools
