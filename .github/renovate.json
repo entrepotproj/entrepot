@@ -18,6 +18,13 @@
       "managerFilePatterns": ["/^\\.github/workflows/release\\.ya?ml$/"],
       "matchStrings": ["-p (?<depName>(?:@[a-z0-9-]+/)?[a-z0-9-]+)@(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
       "datasourceTemplate": "npm"
+    },
+    {
+      "customType": "regex",
+      "description": "The clamav-rest image the CI ClamAV tests run, pinned in the CI workflow",
+      "managerFilePatterns": ["/^\\.github/workflows/ci\\.ya?ml$/"],
+      "matchStrings": ["CLAMAV_IMAGE: (?<depName>[a-z0-9./-]+):(?<currentValue>[0-9][^\\s]*)"],
+      "datasourceTemplate": "docker"
     }
   ],
   "packageRules": [
@@ -76,6 +83,24 @@
       "description": "The go directive and the golang build image move together, or the image build breaks.",
       "matchPackageNames": ["go", "golang"],
       "groupName": "Go toolchain"
+    },
+    {
+      "description": "The chart's clamav-rest and the one CI tests against move together, in one fix(deps) PR.",
+      "matchPackageNames": ["ajilaag/clamav-rest"],
+      "groupName": "clamav-rest",
+      "semanticCommitType": "fix"
+    },
+    {
+      "description": "A Postgres major can't open the previous major's data directory, so the dev compose file and the chart's bundled evaluation database only move with a dump-and-restore note. Approve these on the Dependency Dashboard; the CI test database (in .github/workflows) updates normally.",
+      "matchPackageNames": ["postgres"],
+      "matchFileNames": ["deploy/**"],
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "TypeScript 7 (the native compiler) has no JavaScript compiler API, which openapi-typescript needs to generate web/src/api/schema.d.ts. Stay on 6.x until openapi-typescript supports 7.",
+      "matchPackageNames": ["typescript"],
+      "allowedVersions": "<7"
     }
   ]
 }
