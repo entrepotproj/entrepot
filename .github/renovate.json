@@ -1,12 +1,13 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Weekly dependency updates. The commit type decides the release (docs/releasing.md): what ships in the images, the chart or the UI is fix(deps), a patch release; CI-only updates are ci(deps), and the dev compose file chore(deps), which release nothing.",
+  "description": "Weekly dependency updates. The commit type decides the release (docs/releasing.md): what ships in the images, the chart or the UI is fix(deps), a patch release; CI-only updates are ci(deps), and the dev compose file chore(deps), which release nothing. Security fixes don't wait for the weekly run: Renovate checks OSV for vulnerable dependencies and opens a fix on its next run.",
   "extends": [
     "config:recommended",
     ":semanticCommits",
     "schedule:weekly",
     "customManagers:dockerfileVersions"
   ],
+  "osvVulnerabilityAlerts": true,
   "postUpdateOptions": ["gomodTidy"],
   "lockFileMaintenance": { "enabled": true },
   "customManagers": [
