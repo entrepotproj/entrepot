@@ -116,7 +116,7 @@ export function DashboardPage() {
         <>
           <UsageKpis totals={data?.totals} requestRate={data?.requestRate} loading={isPending} />
 
-          <Grid gutter="md">
+          <Grid gap="md">
             <Grid.Col span={{ base: 12, lg: 8 }}>
               {data ? <TrafficPanel overview={data} /> : <Skeleton h={340} radius="md" />}
             </Grid.Col>

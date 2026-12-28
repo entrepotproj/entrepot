@@ -136,7 +136,7 @@ export function RepositoryPage() {
         }
       />
 
-      <Grid gutter="md" mb="lg">
+      <Grid gap="md" mb="lg">
         <Grid.Col span={{ base: 12, lg: 5 }}>
           <Paper p="lg" h="100%">
             <SimpleGrid cols={3} spacing="sm">

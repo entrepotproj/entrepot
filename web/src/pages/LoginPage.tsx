@@ -107,7 +107,7 @@ export function LoginPage() {
               </>
             )}
 
-            <Collapse in={tokenOpen}>
+            <Collapse expanded={tokenOpen}>
               <form onSubmit={submit}>
                 <Stack gap="sm">
                   {oidc && <Divider label="API token" labelPosition="center" />}

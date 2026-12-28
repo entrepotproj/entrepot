@@ -117,7 +117,7 @@ are included. See [docs/storage.md](docs/storage.md) for the trade-offs.
 
 ## Development
 
-Requirements: Go 1.26+, Node 22+, Postgres 14+ (for integration tests).
+Requirements: Go 1.27+, Node 22+, Postgres 14+ (for integration tests).
 
 ```bash
 make ui build          # build the React UI and the server (bin/entrepot)
