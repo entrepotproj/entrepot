@@ -172,11 +172,15 @@ This runs `ajilaag/clamav-rest` as a StatefulSet with a Service on port 9000
   scan-worker and worker pool pods (and `networkPolicy.extraFrom`) connect, since
   clamav-rest has no authentication. It needs a network plugin that enforces
   NetworkPolicy; others ignore it.
-* **Pod security.** The pod runs as the image's `clamav` user (uid 100, gid
-  101), without privilege escalation or capabilities, with the
-  `RuntimeDefault` seccomp profile. Chart 1.5.0 omitted the numeric user, so
-  Kubernetes refused to start the container (`runAsNonRoot` can't be
-  verified for a named user).
+* **Pod security.** The pod runs as the image's `clamav` user (uid 101, gid
+  102 since clamav-rest 0.7.1; uid 100, gid 101 before), without privilege
+  escalation or capabilities, with the `RuntimeDefault` seccomp profile.
+  Chart 1.5.0 omitted the numeric user, so Kubernetes refused to start the
+  container (`runAsNonRoot` can't be verified for a named user). When the
+  ids change, Kubernetes regroups the existing signature volume to the new
+  `fsGroup` on the next start (`fsGroupChangePolicy: OnRootMismatch`). If
+  you set your own `scanning.clamav.podSecurityContext` or `image`, keep the
+  ids matching the image (`docker run --rm --entrypoint id <image>`).
 * **Time zone.** `TZ` is `UTC` unless `env` sets it, so signature dates (and
   `maxSignatureAgeHours`) are exact.
 * **Signatures.** Signatures are kept on a volume; an empty volume is seeded
