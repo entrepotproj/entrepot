@@ -14,15 +14,15 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:19-alpine
         env:
           POSTGRES_PASSWORD: postgres
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Generated code is up to date
@@ -40,10 +40,10 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
@@ -59,8 +59,8 @@ jobs:
       # The chart's ClamAV image; keep in sync with deploy/helm values.
       CLAMAV_IMAGE: ajilaag/clamav-rest:0.7.1
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       # With the Helm chart's clamd options (AlertExceedsMax, MaxScanTime),
@@ -102,11 +102,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
       # The binaries the scanner image ships: the Dockerfile's tools stage,
       # at its pinned, checksum-verified versions.
       - name: Scanner binaries from the Dockerfile
@@ -125,27 +125,27 @@ jobs:
   helm:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: azure/setup-helm@v4
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
       - run: make helm-lint
 
   image-and-kind:
     runs-on: ubuntu-latest
     needs: [go, web, helm]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # QEMU first, so the buildx builder can emulate arm64 (see below).
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
       - name: Build image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           load: true
           tags: entrepot:ci
           build-args: VERSION=${{ github.sha }}
       - name: Build scanner image (trivy + grype)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: scanner
@@ -157,7 +157,7 @@ jobs:
           docker run --rm --entrypoint trivy entrepot-scanner:ci --version
           docker run --rm --entrypoint grype entrepot-scanner:ci version
       - name: Build Grype scanner image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: scanner-grype
@@ -165,7 +165,7 @@ jobs:
           tags: entrepot-scanner-grype:ci
           build-args: VERSION=${{ github.sha }}
       - name: Build Trivy scanner image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: scanner-trivy
@@ -200,7 +200,7 @@ jobs:
       - uses: helm/kind-action@v1
         with:
           cluster_name: entrepot
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
       # With the chart's ClamAV (MAX_FILES lowered so a small archive
       # exceeds it; clamd loads its signatures before it is ready) and a
       # worker pool per scanner: grype and trivy from their own images, and
