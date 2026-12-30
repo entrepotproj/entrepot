@@ -666,6 +666,54 @@ func (s *Store) RescanCandidates(ctx context.Context, scannerID string, age time
 	return out, rows.Err()
 }
 
+// UncoveredComponents returns components of a repository that other
+// scanners have scanned but scanner has no result for and no outstanding
+// job: scanner was added to the repository, or was disabled while they were
+// scanned. Components no scanner has scanned yet are left to the usual
+// rules (scanned on demand, by a rescan or at download).
+func (s *Store) UncoveredComponents(ctx context.Context, repositoryID, scannerID string, limit int) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT c.id FROM components c
+		WHERE c.repository_id = $1
+		AND EXISTS (SELECT 1 FROM scan_results r WHERE r.component_id = c.id)
+		AND NOT EXISTS (SELECT 1 FROM scan_results r WHERE r.component_id = c.id AND r.scanner_id = $2)
+		AND NOT EXISTS (SELECT 1 FROM scan_jobs j WHERE j.component_id = c.id AND j.scanner_id = $2
+			AND j.status IN ('queued','running'))
+		ORDER BY c.created_at, c.id LIMIT $3`, repositoryID, scannerID, limit)
+	if err != nil {
+		return nil, mapErr(err, "uncovered components")
+	}
+	return collectIDs(rows)
+}
+
+// FlaggedComponents returns, in id order after the given id ("" for the
+// first page), components of a repository whose stored verdict depends on
+// what its scanners found: vulnerable, error, pending or quarantined. They
+// are evaluated again when the repository's scan settings change (clean and
+// unscanned verdicts can only change when a scan completes).
+func (s *Store) FlaggedComponents(ctx context.Context, repositoryID, after string, limit int) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id FROM components
+		WHERE repository_id = $1 AND (scan_state IN ('vulnerable','error','pending') OR quarantined)
+		AND ($2 = '' OR id > $2::uuid)
+		ORDER BY id LIMIT $3`, repositoryID, after, limit)
+	if err != nil {
+		return nil, mapErr(err, "flagged components")
+	}
+	return collectIDs(rows)
+}
+
+func collectIDs(rows pgx.Rows) ([]string, error) {
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // RetryCandidates returns components with no outstanding job for scanner
 // whose latest result from it is an error older than errorAge, or covers an
 // older content revision than the component's (a rescan that never got

@@ -457,7 +457,8 @@ export function ScanPanel({ component, repository }: { component: Component; rep
     );
   }
   const d = scans.data;
-  const counts = sumCounts(d.results);
+  // Results of scanners the repository doesn't use are shown, not counted.
+  const counts = sumCounts(d.results.filter((r) => r.counted !== false));
   const activeTab = tab && d.results.some((r) => r.scanner === tab) ? tab : (d.results[0]?.scanner ?? null);
   const current = d.results.find((r) => r.scanner === activeTab);
   const totalFindings = d.results.reduce((n, r) => n + r.findings.length, 0);
@@ -548,7 +549,11 @@ export function ScanPanel({ component, repository }: { component: Component; rep
                   key={r.scanner}
                   value={r.scanner}
                   rightSection={
-                    r.status === 'ok' ? (
+                    r.counted === false ? (
+                      <Badge size="xs" variant="light" color="gray" tt="none">
+                        not counted
+                      </Badge>
+                    ) : r.status === 'ok' ? (
                       <Badge size="xs" variant="light" color={r.findings.length ? 'orange' : 'teal'} circle={r.findings.length < 10}>
                         {r.findings.length}
                       </Badge>
@@ -577,6 +582,12 @@ export function ScanPanel({ component, repository }: { component: Component; rep
                   </Text>
                 )}
               </Group>
+              {current.counted === false && (
+                <Text size="sm" c="dimmed" px="md" pb={8}>
+                  {current.scanner} isn't one of this repository's scanners, so its findings don't count toward the
+                  verdict.
+                </Text>
+              )}
               <FindingsTable
                 result={current}
                 severities={severities}

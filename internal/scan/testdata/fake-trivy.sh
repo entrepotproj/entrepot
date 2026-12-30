@@ -3,7 +3,10 @@
 #   FAKE_SCAN_STATE/fail-N  fail the next N invocations (decremented)
 #   FAKE_SCAN_SLEEP         seconds to sleep before answering
 #   FAKE_SCAN_STATE/args    receives the arguments of each scan
+#   --fake-clean            (an extra argument) finds nothing in SBOMs
 here=$(cd "$(dirname "$0")" && pwd)
+clean=
+for a in "$@"; do [ "$a" = "--fake-clean" ] && clean=1; done
 if [ "$1" = "--version" ]; then
   if [ "$2" = "--format" ]; then
     echo '{"Version":"0.99.0-fake","VulnerabilityDB":{"Version":2,"UpdatedAt":"2026-11-01T00:00:00Z"}}'
@@ -29,7 +32,7 @@ sbom)
   for f in "$@"; do sbom=$f; done
   [ -f "$sbom" ] || { echo "no sbom $sbom" >&2; exit 2; }
   grep -q '"specVersion": "1.5"' "$sbom" || { echo "not CycloneDX 1.5" >&2; exit 2; }
-  if grep -q '"purl": "pkg:npm/lodash@4.17.20"' "$sbom"; then
+  if [ -z "$clean" ] && grep -q '"purl": "pkg:npm/lodash@4.17.20"' "$sbom"; then
     cat "$here/trivy-lodash.json"
   else
     echo '{"SchemaVersion":2,"Trivy":{"Version":"0.99.0-fake"},"Results":[]}'

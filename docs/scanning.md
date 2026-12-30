@@ -270,6 +270,22 @@ sent layer by layer, for the same platforms as image scans; see
     blocking scanners haven't scanned yet.
 * Switching a repository from warn to quarantine takes effect immediately,
   without rescanning.
+* **Only the repository's scanners count.** When you change a repository's
+  `scanners`, the components it already holds follow:
+  * Results from a scanner the repository no longer uses, or from a scanner
+    named in a manual scan, are still shown on the component page, marked
+    *not counted* (`counted: false` in the API). Their findings don't count
+    toward the verdict, so a quarantine they caused is lifted once the
+    repository's own scanners pass the component.
+  * A scanner added to the repository scans, in the background, every
+    stored component that the other scanners have scanned. Until it
+    reports, a component keeps its earlier verdict, except one that was
+    quarantined, vulnerable or failed: that one waits for the new scanner,
+    like any pending component.
+  * Components no scanner has scanned yet keep the usual rules: they are
+    scanned on demand, by a rescan, or at download.
+  * A periodic pass makes up anything missed, such as a scanner that was
+    disabled while components were uploaded.
 
 ## Waivers
 

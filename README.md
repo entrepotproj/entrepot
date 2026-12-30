@@ -6,6 +6,13 @@ behind single sign-on.
 
 > *entrepôt* — a port where goods are stored and re-exported without duties.
 
+**[Documentation](https://docs.entrepotproj.io)** ·
+**[Website](https://entrepotproj.io)** ·
+[Terraform provider](https://github.com/entrepotproj/terraform-provider-entrepot) ·
+[Crossplane provider](https://github.com/entrepotproj/Crossplane-provider)
+
+![The Entrepot dashboard: traffic, cache hit ratio and the security state of stored components](docs/images/dashboard.png)
+
 | Format | Hosted | Proxy | Group | Native clients |
 |---|:-:|:-:|:-:|---|
 | Raw files | ✅ | ✅ | ✅ | curl, wget, anything HTTP |
@@ -30,8 +37,10 @@ behind single sign-on.
   trust policies decide which projects, branches and environments may publish
   where.
 * **API first**: a spec-first OpenAPI 3 API with Swagger UI at `/api/docs`, a
-  generated Go client (`pkg/client`), and a Terraform provider planned for
-  Phase 3.
+  generated Go client (`pkg/client`), a
+  [Terraform/OpenTofu provider](https://github.com/entrepotproj/terraform-provider-entrepot)
+  and a [Crossplane provider](https://github.com/entrepotproj/Crossplane-provider)
+  to manage repositories, access and scanning as code.
 * **Kubernetes-native**: one static binary, stateless pods, Postgres for
   metadata, a Helm chart, Prometheus metrics and health probes.
 * **Vulnerability scanning**: Trivy, Grype or any scanner via a signed
@@ -40,11 +49,16 @@ behind single sign-on.
   on a schedule.
   Repositories can warn or **quarantine**, with waivers and audited
   per-component releases by administrators, and results are
-  posted back to GitLab as commit statuses and MR notes.
+  posted back to GitLab as commit statuses and MR notes. Each scanner runs
+  in its own worker pool and image, so one can be upgraded or scaled
+  without touching the others.
 * **Hygiene**: cleanup policies, routing rules, and groups that prefer hosted
   packages to defeat dependency confusion. Secrets are encrypted at rest.
 * **Web UI**: browse, search, upload, manage repositories, tokens and access
-  control.
+  control, with a usage dashboard (traffic, cache hit ratio, top
+  repositories) per instance and per repository.
+
+![A quarantined component: its findings, with links to the advisories and fixed versions](docs/images/scan-findings.png)
 
 ## Quick start (docker compose)
 
@@ -113,7 +127,11 @@ are included. See [docs/storage.md](docs/storage.md) for the trade-offs.
 * [Vulnerability scanning](docs/scanning.md), with [MetaDefender Core](docs/metadefender.md) and [ClamAV](docs/clamav.md)
 * [Cleanup, routing & dependency confusion](docs/cleanup-and-routing.md)
 * [Releasing](docs/releasing.md) — automatic releases from commit messages
-* [Roadmap](docs/roadmap.md) — Terraform provider next
+* [Roadmap](docs/roadmap.md)
+
+The full documentation, with guides for each format, CI/CD, Kubernetes and the
+Terraform and Crossplane providers, is at
+[docs.entrepotproj.io](https://docs.entrepotproj.io).
 
 ## Development
 
@@ -146,6 +164,12 @@ web/                   React UI (embedded into the binary)
 deploy/helm/entrepot/  Helm chart
 deploy/compose/        local dev stack (Keycloak, MinIO, Postgres)
 ```
+
+## Contributing and security
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). To report a
+vulnerability, follow [SECURITY.md](SECURITY.md) rather than opening a public
+issue.
 
 ## License
 

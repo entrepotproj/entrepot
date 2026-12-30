@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"regexp"
 	"strings"
 
@@ -432,6 +433,7 @@ func (s *Server) UpdateRepository(w http.ResponseWriter, r *http.Request, name s
 		s.writeErr(w, err)
 		return
 	}
+	prevScan := rp.Cfg.Scan
 	_, err = s.Store.UpdateRepository(r.Context(), &store.Repository{
 		Name:          name,
 		Description:   deref(in.Description),
@@ -450,6 +452,7 @@ func (s *Server) UpdateRepository(w http.ResponseWriter, r *http.Request, name s
 		return
 	}
 	s.backfillRaw(r, rp)
+	s.applyScanSettings(r, prevScan, rp)
 	s.audit(r, "repository.update", name, nil)
 	httpx.WriteJSON(w, http.StatusOK, s.repoToAPI(r, rp, true))
 }
@@ -464,6 +467,21 @@ func (s *Server) backfillRaw(r *http.Request, rp *repo.Repository) {
 	go func() {
 		if _, err := s.Scan.BackfillRaw(ctx, rp); err != nil {
 			s.Logger.Warn("raw backfill", "repository", rp.Name, "err", err)
+		}
+	}()
+}
+
+// applyScanSettings brings the components a repository already holds in
+// line with changed scan settings (in the background: large repositories
+// take a while). See scan.Service.ApplyScanSettings.
+func (s *Server) applyScanSettings(r *http.Request, prev *repo.ScanConfig, rp *repo.Repository) {
+	if s.Scan == nil || rp.IsGroup() || reflect.DeepEqual(prev, rp.Cfg.Scan) {
+		return
+	}
+	ctx := context.WithoutCancel(r.Context())
+	go func() {
+		if err := s.Scan.ApplyScanSettings(ctx, rp.ID); err != nil {
+			s.Logger.Warn("apply scan settings", "repository", rp.Name, "err", err)
 		}
 	}()
 }

@@ -2058,6 +2058,12 @@ components:
         status: { type: string, enum: [ok, error, unsupported] }
         scannedAt: { type: string, format: date-time }
         counts: { $ref: "#/components/schemas/SeverityCounts" }
+        counted:
+          type: boolean
+          description: >-
+            False when the scanner is not one of the repository's scanners (it
+            was removed from the repository, or a manual scan named it): its
+            findings are shown but don't count toward the verdict.
         target: { type: string, description: What was scanned (purl or image reference) }
         error: { type: string }
         findings:

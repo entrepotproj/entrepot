@@ -563,7 +563,7 @@ func (s *Server) GetComponentScans(w http.ResponseWriter, r *http.Request, id st
 	}
 	webURLs := map[string]string{}
 	byScanner := map[string][]scan.Finding{}
-	for _, f := range v.Findings {
+	for _, f := range append(v.Findings, v.IgnoredFindings...) {
 		byScanner[f.Scanner] = append(byScanner[f.Scanner], f)
 	}
 	for _, res := range v.Results {
@@ -574,7 +574,7 @@ func (s *Server) GetComponentScans(w http.ResponseWriter, r *http.Request, id st
 		}
 		_ = json.Unmarshal(res.Summary, &sm)
 		ar := apigen.ScanResult{Id: res.ID, Scanner: res.Scanner, Status: apigen.ScanResultStatus(res.Status),
-			ScannedAt: res.ScannedAt, Findings: []apigen.Finding{}}
+			ScannedAt: res.ScannedAt, Findings: []apigen.Finding{}, Counted: ptr(!v.Ignored[res.Scanner])}
 		if len(sm.Files) > 0 {
 			report := s.reportURLTemplate(ctx, res.ScannerID, webURLs)
 			files := make([]apigen.ScannedFile, 0, len(sm.Files))

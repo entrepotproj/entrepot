@@ -1,6 +1,7 @@
 # Roadmap
 
-Entrepot is being built in phases. Phase 1 is the core and has shipped.
+Entrepot is being built in phases. Phases 1 to 3 have shipped; see the
+[release notes](https://github.com/entrepotproj/entrepot/releases) for each version.
 
 ## Phase 1 — core (done)
 
@@ -43,20 +44,43 @@ Entrepot is being built in phases. Phase 1 is the core and has shipped.
 * Kubernetes Job scanner driver (one Job per scan).
 * Filtering npm/PyPI search results by prefer-hosted.
 
-## Phase 3 — Terraform provider
+## Phase 3: infrastructure as code (done)
 
-`terraform-provider-entrepot` will be built on terraform-plugin-framework and
-the generated `pkg/client`.
+* [`terraform-provider-entrepot`](https://github.com/entrepotproj/terraform-provider-entrepot),
+  built on terraform-plugin-framework and the generated `pkg/client`, for
+  Terraform and OpenTofu: resources for blob stores, repositories, roles and
+  bindings, GitLab trust policies, service accounts and tokens, signing keys,
+  scanners, waivers, cleanup policies and routing rules; data sources and
+  import support; acceptance tests against a server started in CI; signed
+  releases built by goreleaser.
+* A [Crossplane provider](https://github.com/entrepotproj/Crossplane-provider),
+  generated with Upjet from the Terraform provider, so repositories and
+  access can be managed as Kubernetes resources.
 
-* Resources: `entrepot_blob_store`, `entrepot_repository` (with nested
-  `proxy`, `hosted`, `group` and `scan_policy` blocks), `entrepot_role`,
-  `entrepot_role_binding`, `entrepot_gitlab_trust_policy`,
-  `entrepot_service_account`, `entrepot_api_token` and `entrepot_scanner`.
-* Data sources and import support for each.
-* Acceptance tests against a server started in CI, and goreleaser publishing
-  to the Terraform Registry.
+The management API is designed for them: every object has a stable name or
+ID, PUT replaces mutable fields, write-only secrets are never returned, and
+the immutable fields (format, kind, blob store) map to `RequiresReplace`.
 
-The management API is designed for the provider: every object has a stable
-name or ID, PUT replaces mutable fields, write-only secrets are never
-returned, and the immutable fields (format, kind, blob store) map to
-`RequiresReplace`.
+## Since then: malware scanning and safer verdicts
+
+* **Malware scanning** of every file and Docker layer, with
+  [MetaDefender Core](metadefender.md) (including per-repository rules) or
+  [ClamAV](clamav.md) (with signature-age and clamd-limit checks, and a
+  NetworkPolicy in the chart).
+* **Fail-closed verdicts**: `blockOnError`, strict verdicts that wait for
+  every scanner, and downloads held until the verdict arrives.
+* **Background scanners** for slow scanners that shouldn't hold downloads.
+* **Component releases**: administrators can release a quarantined
+  component's current content, audited and with an expiry.
+* **Scanner worker pools**: a scan-worker Deployment and image per scanner,
+  so each can be upgraded or scaled on its own.
+* **Docker hostnames**: a Docker repository can be served on its own
+  hostname, for registry mirrors.
+* Changing a repository's scanners applies to the components it already
+  holds.
+
+## Next
+
+* The Phase 2 follow-ups above.
+* Tell us what you'd like next in a
+  [feature request](https://github.com/entrepotproj/entrepot/issues/new/choose).

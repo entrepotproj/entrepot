@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/entrepotproj/entrepot/security/advisories/new
+    about: Please report security problems privately, not as an issue.
+  - name: Documentation
+    url: https://docs.entrepotproj.io
+    about: Guides for each format, CI/CD, Kubernetes, Terraform and Crossplane.

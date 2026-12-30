@@ -1,0 +1,66 @@
+name: Bug report
+description: Something in Entrepot doesn't work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report! For a security problem, please don't use this form: follow
+        [SECURITY.md](https://github.com/entrepotproj/entrepot/blob/main/SECURITY.md) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Commands, API calls or UI steps. Remove tokens and passwords.
+      placeholder: |
+        1. Create a proxy repository with ...
+        2. Run `pip install --index-url ... requests`
+        3. See ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Entrepot version
+      description: Shown at the bottom of the UI's sidebar, or in `/api/v1/system/info`.
+      placeholder: v1.10.1
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: How is it deployed?
+      options:
+        - Helm chart
+        - Docker Compose
+        - Binary
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - A format (npm, PyPI, Docker, Helm, Apt, Yum, raw)
+        - Proxying and caching
+        - Scanning and quarantine
+        - Authentication and access control
+        - Storage
+        - Web UI
+        - API
+        - Helm chart
+        - Other
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant server or scan-worker log lines. Remove secrets.
+      render: text

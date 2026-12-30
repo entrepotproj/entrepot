@@ -123,11 +123,11 @@ and a Docker repository:
 * With worker pools, every MetaDefender scanner runs in the pool whose
   `types` include `metadefender` (see [Where scans run](scanning.md#where-scans-run)).
 * When a repository switches to a scanner with another rule, new uploads and
-  proxy fetches are scanned with the new rule. Components already stored keep
-  their earlier results, and the old scanner's findings still count, until
-  they are scanned again; the new scanner's rescans only cover components it
-  has scanned before. Use **Scan now** (`POST /api/v1/components/{id}/scan`)
-  on stored components to apply the new rule.
+  proxy fetches are scanned with the new rule, and the new scanner scans the
+  components the repository already holds, in the background. The old
+  scanner's findings stop counting: its results stay on the component page,
+  marked *not counted*. See [Only the repository's scanners
+  count](scanning.md#repository-policy).
 
 ## What is sent
 

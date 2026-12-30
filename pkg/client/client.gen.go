@@ -1416,8 +1416,10 @@ type ScanRequest struct {
 
 // ScanResult defines model for ScanResult.
 type ScanResult struct {
-	Counts SeverityCounts `json:"counts"`
-	Error  *string        `json:"error,omitempty"`
+	// Counted False when the scanner is not one of the repository's scanners (it was removed from the repository, or a manual scan named it): its findings are shown but don't count toward the verdict.
+	Counted *bool          `json:"counted,omitempty"`
+	Counts  SeverityCounts `json:"counts"`
+	Error   *string        `json:"error,omitempty"`
 
 	// Files How each file was analysed (file scanners)
 	Files     *[]ScannedFile   `json:"files,omitempty"`
