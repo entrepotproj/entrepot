@@ -142,6 +142,7 @@ type scans struct {
 	Results          []struct {
 		Scanner  string         `json:"scanner"`
 		Status   string         `json:"status"`
+		Counted  *bool          `json:"counted"`
 		Target   string         `json:"target"`
 		Error    string         `json:"error"`
 		Counts   map[string]int `json:"counts"`

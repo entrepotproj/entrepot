@@ -26,10 +26,18 @@ type Verdict struct {
 	State       string
 	Quarantined bool
 	ScannedAt   *time.Time
-	// Results are the latest result per scanner.
+	// Results are the latest result per scanner, including scanners the
+	// repository doesn't use (see Ignored).
 	Results []*store.ScanResult
-	// Findings of all latest results (waived ones marked).
+	// Ignored are the scanners among Results that are not configured on
+	// the repository (removed from it, or named in a manual scan): their
+	// results are shown but don't count toward the verdict.
+	Ignored map[string]bool
+	// Findings of the counted latest results (waived ones marked).
 	Findings []Finding
+	// IgnoredFindings are the findings of ignored results (waived ones
+	// marked), for display.
+	IgnoredFindings []Finding
 	// Counts of unwaived findings by severity.
 	Counts map[string]int
 	// Blocking are unwaived findings at or above the threshold.
@@ -96,9 +104,36 @@ func (s *Service) verdict(ctx context.Context, comp *store.Component, rp *repo.R
 		return nil, err
 	}
 	sc := rp.Cfg.Scan
+	// Only the repository's current scanners count. Results of a scanner
+	// it no longer uses (or that a manual scan named) are kept for display,
+	// and its outstanding jobs don't keep the component pending.
+	counted := results
+	var ignored []*store.ScanResult
+	if sc.Enabled() {
+		counted, ignored = nil, nil
+		for _, r := range results {
+			if slices.Contains(sc.Scanners, r.Scanner) {
+				counted = append(counted, r)
+			} else {
+				ignored = append(ignored, r)
+			}
+		}
+		jobs = slices.DeleteFunc(jobs, func(j *store.ScanJob) bool { return !slices.Contains(sc.Scanners, j.Scanner) })
+	}
 	v := &Verdict{Results: results, Counts: map[string]int{}, Outstanding: len(jobs), Mode: sc.EffectiveMode(), Threshold: sc.Threshold()}
 	if sc == nil {
 		v.Mode = "off"
+	}
+	for _, r := range ignored {
+		if v.Ignored == nil {
+			v.Ignored = map[string]bool{}
+		}
+		v.Ignored[r.Scanner] = true
+		if r.Status == "ok" {
+			for _, f := range r.Findings {
+				v.IgnoredFindings = append(v.IgnoredFindings, annotate(f, r.Scanner, comp, waivers))
+			}
+		}
 	}
 	roles, err := s.roles(ctx, sc)
 	if err != nil {
@@ -109,7 +144,7 @@ func (s *Service) verdict(ctx context.Context, comp *store.Component, rp *repo.R
 	thr := drivers.SeverityRank(v.Threshold)
 	var ok, errored, unsupported int
 	seen := map[string]bool{}
-	for _, r := range results {
+	for _, r := range counted {
 		if v.ScannedAt == nil || r.ScannedAt.After(*v.ScannedAt) {
 			t := r.ScannedAt
 			v.ScannedAt = &t
@@ -125,13 +160,7 @@ func (s *Service) verdict(ctx context.Context, comp *store.Component, rp *repo.R
 			continue
 		}
 		for _, f := range r.Findings {
-			ef := Finding{ScanFinding: f, Scanner: r.Scanner}
-			for _, w := range waivers {
-				if WaiverMatches(w, comp.Repository, comp.Name, comp.Version, f.VulnID) {
-					ef.Waived, ef.WaiverID = true, w.ID
-					break
-				}
-			}
+			ef := annotate(f, r.Scanner, comp, waivers)
 			v.Findings = append(v.Findings, ef)
 			if ef.Waived {
 				continue
@@ -155,7 +184,7 @@ func (s *Service) verdict(ctx context.Context, comp *store.Component, rp *repo.R
 	awaited, failed := false, false
 	if strict {
 		current := map[string]*store.ScanResult{}
-		for _, r := range results {
+		for _, r := range counted {
 			if roles.blocking[r.Scanner] && r.ContentRev >= comp.ContentRev {
 				current[r.Scanner] = r
 			}
@@ -175,9 +204,9 @@ func (s *Service) verdict(ctx context.Context, comp *store.Component, rp *repo.R
 		}
 	}
 	switch {
-	case len(results) == 0 && v.Outstanding > 0:
+	case len(counted) == 0 && v.Outstanding > 0:
 		v.State = "pending"
-	case len(results) == 0:
+	case len(counted) == 0:
 		v.State = "unscanned"
 	case ok > 0 && len(v.Counts) > 0:
 		v.State = "vulnerable"
@@ -197,6 +226,18 @@ func (s *Service) verdict(ctx context.Context, comp *store.Component, rp *repo.R
 		v.Reason = quarantineReason(comp, v.Blocking)
 	}
 	return v, nil
+}
+
+// annotate marks a finding waived when an active waiver covers it.
+func annotate(f store.ScanFinding, scanner string, comp *store.Component, waivers []*store.Waiver) Finding {
+	ef := Finding{ScanFinding: f, Scanner: scanner}
+	for _, w := range waivers {
+		if WaiverMatches(w, comp.Repository, comp.Name, comp.Version, f.VulnID) {
+			ef.Waived, ef.WaiverID = true, w.ID
+			break
+		}
+	}
+	return ef
 }
 
 func quarantineReason(comp *store.Component, blocking []Finding) string {

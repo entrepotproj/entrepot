@@ -1649,6 +1649,8 @@ export interface components {
             /** Format: date-time */
             scannedAt: string;
             counts: components["schemas"]["SeverityCounts"];
+            /** @description False when the scanner is not one of the repository's scanners (it was removed from the repository, or a manual scan named it): its findings are shown but don't count toward the verdict. */
+            counted?: boolean;
             /** @description What was scanned (purl or image reference) */
             target?: string;
             error?: string;

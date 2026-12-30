@@ -335,6 +335,9 @@ func (s *Service) rescanTick(ctx context.Context) {
 	if _, err := s.RescanNow(ctx); err != nil && ctx.Err() == nil {
 		s.Logger.Error("schedule rescans", "err", err)
 	}
+	if _, err := s.CoverNow(ctx); err != nil && ctx.Err() == nil {
+		s.Logger.Error("schedule scans for scanners new to repositories", "err", err)
+	}
 	if _, err := s.RetryNow(ctx); err != nil && ctx.Err() == nil {
 		s.Logger.Error("schedule scan retries", "err", err)
 	}
@@ -425,6 +428,140 @@ func (s *Service) RescanNow(ctx context.Context) (int, error) {
 		s.notifyJobs(ctx)
 	}
 	return total, nil
+}
+
+// coverBatch is the number of components queued or evaluated per statement
+// when a repository's scan settings change.
+const coverBatch = 500
+
+// CoverNow queues scans by each enabled scanner of the components it hasn't
+// scanned in the repositories that use it, when other scanners have (at
+// most RescanBatch per scanner): a scanner added to a repository, or one
+// that was disabled for a while, catches up with the components stored
+// before. It returns the number of jobs queued.
+func (s *Service) CoverNow(ctx context.Context) (int, error) {
+	scanners, err := s.Store.ListScanners(ctx)
+	if err != nil {
+		return 0, err
+	}
+	repos, err := s.Store.ListRepositories(ctx)
+	if err != nil {
+		return 0, err
+	}
+	total := 0
+	for _, sc := range scanners {
+		if !sc.Enabled {
+			continue
+		}
+		budget := s.RescanBatch
+		for _, r := range repos {
+			if budget <= 0 || ctx.Err() != nil {
+				break
+			}
+			if r.Kind == repo.KindGroup {
+				continue
+			}
+			rp, err := s.Repos.Get(ctx, r.Name)
+			if err != nil || !rp.Cfg.Scan.Enabled() || !contains(rp.Cfg.Scan.Scanners, sc.Name) {
+				continue
+			}
+			n, err := s.cover(ctx, rp.ID, sc, budget)
+			total += n
+			budget -= n
+			if err != nil {
+				return total, err
+			}
+		}
+	}
+	if total > 0 {
+		s.Logger.Info("scans queued for scanners new to repositories", "jobs", total)
+		s.notifyJobs(ctx)
+	}
+	return total, nil
+}
+
+// cover queues scans by scanner of up to limit components of a repository
+// that other scanners have scanned and it hasn't.
+func (s *Service) cover(ctx context.Context, repositoryID string, sc *store.Scanner, limit int) (int, error) {
+	ids, err := s.Store.UncoveredComponents(ctx, repositoryID, sc.ID, limit)
+	if err != nil {
+		return 0, err
+	}
+	total := 0
+	for _, id := range ids {
+		n, err := s.Store.EnqueueScans(ctx, id, []string{sc.Name}, "rescan")
+		if err != nil {
+			return total, err
+		}
+		total += n
+	}
+	return total, nil
+}
+
+// ApplyScanSettings brings the components a repository already holds in
+// line with its current scan settings, after they changed: scanners added
+// to the repository scan the components the other scanners have scanned,
+// and verdicts that depended on a removed scanner, the mode or the
+// threshold are evaluated again. Clean and unscanned verdicts are left
+// until a scan completes (removing a scanner or relaxing the policy can't
+// add findings). It is safe to run on several replicas.
+func (s *Service) ApplyScanSettings(ctx context.Context, repositoryID string) error {
+	unlock, err := s.Store.AdvisoryLock(ctx, "scan-settings:"+repositoryID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	// The settings as they are now (another change may have come first).
+	rp, err := s.Repos.GetByID(ctx, repositoryID)
+	if err != nil {
+		return err
+	}
+	queued, evaluated := 0, 0
+	if rp.Cfg.Scan.Enabled() && !rp.IsGroup() {
+		scanners, err := s.Store.ListScanners(ctx)
+		if err != nil {
+			return err
+		}
+		for _, sc := range scanners {
+			if !sc.Enabled || !contains(rp.Cfg.Scan.Scanners, sc.Name) {
+				continue
+			}
+			for ctx.Err() == nil {
+				n, err := s.cover(ctx, rp.ID, sc, coverBatch)
+				queued += n
+				if n > 0 {
+					s.notifyJobs(ctx)
+				}
+				if err != nil {
+					return err
+				}
+				if n < coverBatch {
+					break
+				}
+			}
+		}
+	}
+	for after := ""; ctx.Err() == nil; {
+		ids, err := s.Store.FlaggedComponents(ctx, rp.ID, after, coverBatch)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if _, _, _, err := s.Evaluate(ctx, id); err != nil && ctx.Err() == nil {
+				s.Logger.Warn("re-evaluate component", "component", id, "err", err)
+			}
+			evaluated++
+		}
+		if len(ids) < coverBatch {
+			break
+		}
+		after = ids[len(ids)-1]
+	}
+	if queued > 0 || evaluated > 0 {
+		s.Logger.Info("scan settings applied to stored components", "repository", rp.Name,
+			"scansQueued", queued, "reevaluated", evaluated)
+	}
+	return ctx.Err()
 }
 
 func contains(list []string, v string) bool {

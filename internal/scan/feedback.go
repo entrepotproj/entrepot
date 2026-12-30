@@ -252,7 +252,9 @@ func noteBody(marker string, comp *store.Component, rp *repo.Repository, v *Verd
 	b.WriteString("\n\n")
 	var names []string
 	for _, r := range v.Results {
-		names = append(names, r.Scanner)
+		if !v.Ignored[r.Scanner] {
+			names = append(names, r.Scanner)
+		}
 	}
 	if len(names) > 0 {
 		fmt.Fprintf(&b, "Scanners: %s · policy: %s, threshold %s\n\n", strings.Join(names, ", "), v.Mode, v.Threshold)
